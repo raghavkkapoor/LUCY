@@ -1,183 +1,108 @@
 # Lucy for macOS
 
-Lucy runs tasks on this Mac. You type a task, DeepSeek writes a short Python
-script for the next step, Lucy runs it and sends the output back, and that
-repeats until the task is done. Lucy is a normal Mac app. This folder is
-self-contained; nothing in it imports from the Windows code.
+Lucy runs tasks on your Mac. You type a task, DeepSeek writes a Python script for
+it, Lucy runs the script and sends the output back, and that repeats until the
+task is done. She has her own window, works in several chats at once, and talks to
+DeepSeek through a tab in your own Chrome, so there is no API key to set up.
 
-## Running it
+## Install
 
-Open `dist/Lucy.app`. To install it, drag it to Applications. It has everything
-in it except Google Chrome, which you need too.
+You need macOS 12 or later (Apple silicon or Intel), Google Chrome and a DeepSeek
+account. Everything else is in the app.
 
-Closing the window doesn't stop Lucy; a click on her Dock icon brings it back.
-Cmd+Q quits, and closes her DeepSeek tab.
+1. Download the `.dmg` from the
+   [latest release](https://github.com/raghavkkapoor/LUCY/releases/latest).
+2. Open it and drag **Lucy Terminal** to Applications.
+3. Open Lucy Terminal. macOS stops it the first time, because the app isn't signed
+   with a paid Apple Developer ID. Go to **System Settings ▸ Privacy & Security**,
+   scroll down and click **Open Anyway**. You only do this once per version.
 
-## Building it
+## First start
 
-```bash
-app/build.sh
-```
-
-That makes `dist/Lucy.app` for Apple silicon and Intel, macOS 12 or later. It
-needs Apple's command line tools (`xcode-select --install`), and Python 3.11 from
-python.org with `requests` and `beautifulsoup4`. `app/build.sh dmg` also makes
-`dist/Lucy.dmg`.
-
-**Giving it to other people.** Without a Developer ID, macOS stops the app on
-other Macs, and people have to allow it in System Settings ▸ Privacy & Security.
-To avoid that you need a paid Apple Developer account. Sign it with your ID, have
-Apple check it, and attach the result:
-
-```bash
-SIGN="Developer ID Application: Your Name (TEAMID)" app/build.sh dmg
-```
-
-```bash
-xcrun notarytool submit dist/Lucy.dmg --keychain-profile YOUR_PROFILE --wait
-```
-
-```bash
-xcrun stapler staple dist/Lucy.dmg
-```
-
-Without an ID, macOS also takes each new build for another app, so you have to
-give the permissions again after building.
-
-## One-time setup
-
-The first time, Lucy shows the permissions she needs. macOS only accepts these
-from you: click **Allow** next to each, and switch Lucy on in the list that
-opens. You can start without them. **Lucy ▸ Permissions…** or `/permissions`
-shows them again.
-
-| Permission | What it's for |
-| --- | --- |
-| Accessibility | Lets Lucy switch on **View ▸ Developer ▸ Allow JavaScript from Apple Events** in Chrome. Without it, Lucy asks you to tick that |
-| Screen Recording | Screenshots |
-| Full Disk Access | No separate question for each folder |
-| Other apps | One question for each of ten common apps, such as Finder, Notes and Mail, asked one after the other. They are opened hidden for it and closed again |
-
-These are broad: the scripts Lucy runs have them too, and Full Disk Access
-includes Mail and Messages. While the Chrome setting
-is on, any app you have allowed to control Chrome can run scripts in your open
-tabs. You can switch everything off again in System Settings ▸ Privacy &
-Security, and in Chrome's Developer menu.
-
-macOS still asks once the first time Lucy controls an app outside those ten, and
-it may ask again about screen recording from time to time.
-
-## Modes
+Lucy asks for a mode, then for the permissions she needs.
 
 | Mode | Status |
 | --- | --- |
-| Browser (limited time only) | Talks to DeepSeek through a tab in your own Chrome |
+| Browser (limited time only) | Chats through a DeepSeek tab in your Chrome |
 | API (standard) | Not available yet, coming soon |
 
-If you are not signed in to DeepSeek, or it wants to check that you're human,
-Lucy brings Chrome forward. Take your time: once you're through, in that tab or
-another one, Lucy comes back to the front and carries on.
+macOS only accepts permissions from you. Lucy opens the right page in System
+Settings for each one and goes on by herself once you've switched it on. You can
+skip any of them. **Lucy Terminal ▸ Set Up Permissions…** in the menu bar shows
+them again.
 
-Whether you're logged in, and as whom, shows at the top right of Lucy's window.
+| Permission | What it's for |
+| --- | --- |
+| Accessibility | Lets Lucy switch on **View ▸ Developer ▸ Allow JavaScript from Apple Events** in Chrome. Without it, she asks you to tick that |
+| Screen Recording | Screenshots, so DeepSeek can see its work |
+| Full Disk Access | No separate question for each folder |
+| Other apps | One question for each of ten common apps, such as Finder, Notes and Mail |
 
-Smart Search is always on. DeepThink starts off, for faster replies: the switch
-at the bottom right turns it on, and so does `/think`.
+**These are broad.** The scripts Lucy runs have them too, and Full Disk Access
+includes Mail and Messages. While the Chrome setting is on, any app you have
+allowed to control Chrome can run scripts in your open tabs. You can switch
+everything off again in System Settings ▸ Privacy & Security, and in Chrome's
+Developer menu.
 
-## Chats
-
-The sidebar on the left lists the chats of your DeepSeek account. Click one to
-open it: Lucy shows its earlier tasks, and your next task goes on in that chat.
-**+ New chat** or `/new` starts an empty one. While a task runs you can't open
-another chat: the browser version works in one tab, so it can't do several tasks
-at once.
-
-The open chat's title is above the history. DeepSeek makes it up after the first
-message. Click it, or type `/rename`, to change it: Enter saves it on DeepSeek
-too, Esc cancels.
-
-Point at a chat in the sidebar and click the **⋯** at its end to rename, pin or
-delete it. To pin or delete several at once, click **Select** at the top, tick
-the chats, and click **Pin** or **Delete** at the bottom; Esc stops selecting.
-Deleting asks first, because it removes the chats from your DeepSeek account for
-good. All of this also happens on DeepSeek's site. Sharing and searching chats
-is only possible there.
-
-The button left of the title hides and shows the sidebar. In a narrow window it
-starts hidden.
-
-## While Lucy works
-
-Each task has one pink status line in the history: what Lucy is doing, for how
-long, and the latest output of a running command. Click it to show or hide what
-DeepSeek thought and the commands behind it, and click a command for its code
-and output.
-
-**You can type at any time.** A message sent during a task waits above the task
-box. **Send now** below it, or `/now`, stops what is going on and sends it
-straight away, in the same chat: DeepSeek is told what was stopped and what the
-code had printed so far. Otherwise it starts after the current task.
-
-**Commands have no time limit.** Only after 6 hours on one task does Lucy stop
-the work and ask DeepSeek for a different approach. Change `TASK_HOURS` in
-`helpers/Constants.py` for more or less.
-
-**One chat, one tab.** Every task goes to the same DeepSeek chat until you open
-another one. Lucy only moves to a new one if DeepSeek says the chat is full or keeps
-failing; it then takes along what happened so far. If its tab was closed, it
-opens the same chat in a new one.
-
-**Nothing is sent or run twice.** If a reply gets lost, Lucy asks for it again
-instead of repeating your message, and a command that DeepSeek writes twice in
-one reply runs once.
+If you aren't signed in to DeepSeek, or it wants to check that you're human, Lucy
+brings Chrome forward and comes back once you're through. The top right of her
+window shows whether you're logged in, and as whom.
 
 ## Manual and auto
 
-The Manual/Auto switch at the bottom right decides what happens when Lucy wants to run a
-command. Click it, or use `/auto`.
+The switch at the bottom right decides what happens when Lucy wants to run a
+script. `/auto` changes it too.
 
 - **Manual** (the default): Lucy shows the code and waits. Click **Run** or
-  **Deny**, type `y` or `n`, or type what to do instead. After a denial,
-  DeepSeek is told and tries something else.
-- **Auto**: every command runs without asking. Switching to auto also runs a
-  command that is waiting.
+  **Deny**, type `y` or `n`, or type what to do instead.
+- **Auto**: every script runs without asking.
 
-Lucy always starts in manual.
+Lucy always starts in manual. In auto mode, scripts and the pictures they take go
+through without you seeing them first, so only use it for tasks you trust her with.
+
+## Chats
+
+The sidebar lists the chats of your DeepSeek account. Click one to go on in it, or
+**+ New chat** for an empty one.
+
+- **Several at once.** Lucy works in up to five chats at the same time, each in its
+  own DeepSeek tab. The dot beside a chat fades in and out while she works in it.
+- **Rename, pin or delete.** Click the **…** beside a chat, or right-click the chat.
+  You can also click the title above the history to rename the open chat.
+- **Many at once.** Click **Select**, tick chats or use **Select all**, then
+  **Pin** or **Delete**. Esc stops selecting.
+
+This all happens on DeepSeek's site too. Deleting asks first, because it removes
+the chats from your account for good.
+
+## While Lucy works
+
+Each task has one status line with what she's doing, for how long, and the latest
+output. Click it for the thinking and the scripts behind it, and click a script for
+its code and output.
+
+- **You can type at any time.** Your message waits until the task is done.
+  **Send now** or `/now` stops the task and sends it straight away in the same chat.
+- **Scripts have no time limit.** After 6 hours on one task, Lucy stops and asks
+  DeepSeek for a different approach.
+- **She works in the background.** Chrome can stay covered. When a task is done,
+  Lucy opens the result for you, unless you asked her to keep it in the background.
+- **DeepThink** starts off, for faster replies. The switch at the bottom right or
+  `/think` turns it on. Web search is always on.
 
 ## Attachments and screenshots
 
-Attach files and folders to a task: drop them on the window, click the paperclip in the task box,
-type `/attach`, or press Cmd+V to paste a copied file, folder or picture. Each
-one shows as a small preview. Click it to open it, or ✕ to remove it.
+Drop files or folders on the window, click the paperclip, type `/attach`, or paste
+a copied file or picture with Cmd+V.
 
-DeepSeek gets up to 20 files of 100 MB each per message. From a folder, that is
-the first 20 it can read, nearest the top, without hidden files, `node_modules`
-and the like. It also gets the folder's location and the names of the first 40
-files, and Lucy's scripts can use everything in it.
+DeepSeek gets up to 20 files of 100 MB each per message. From a folder, that is the
+first 20 it can read, without hidden files, `node_modules` and the like. Files that
+are too long are cut to their start and end, and types DeepSeek doesn't read, such
+as zip, aren't uploaded. Lucy's scripts can still use all of them on your Mac.
 
-**Huge files are cut to fit.** DeepSeek refuses a message with too much text in
-it. Lucy sends short files whole, and only the start and end of ones that are too
-long, with a note where the whole file is so that scripts can read the rest. If
-DeepSeek still finds it too much, Lucy sends less in a new chat. The limits are
-`ROOM` and `FOLDER_ROOM` in `helpers/files.py`.
-
-Files DeepSeek doesn't read, such as zip and mp4, aren't uploaded; Lucy's
-scripts get their location instead.
-
-DeepSeek can also look at its own work. In the scripts it writes:
-
-| Call | What DeepSeek sees |
-| --- | --- |
-| `screenshot()` | the whole screen, every display |
-| `screenshot("Safari")` | one window, by app or title |
-| `page.screenshot()` | the web page Lucy is working on |
-| `attach(path)` | any file |
-
-A script that has checked its own work can call `done("result")`. That ends the
-task straight away, without waiting for another reply from DeepSeek.
-
-These pictures are uploaded to DeepSeek, and show as previews in the step that
-took them. In auto mode that happens without asking, so close anything on
-screen you don't want uploaded, or use manual mode.
+DeepSeek can also take a screenshot of your screen, of one window or of a web page
+to check its work. **Those pictures are uploaded to DeepSeek,** and you can see them
+in the step that took them.
 
 ## Commands and keys
 
@@ -186,64 +111,74 @@ Type `/` to open the command menu.
 | Type | What it does |
 | --- | --- |
 | `/new` | Start a new chat |
-| `/attach` or Cmd+V | Choose files or folders to attach, or paste a copied one |
-| `/rename` | Rename the open chat |
+| `/attach` | Choose files or folders to attach |
 | `/think` | Turn DeepThink on or off |
-| `/now` | Send the waiting message now, stopping the current task |
 | `/auto` | Switch between manual and auto |
-| `/quit`, `quit` or `exit` | Close Lucy and its DeepSeek tab |
-| `/permissions` | See what macOS lets Lucy do |
-| Esc, or the ■ in the task box | Stop the current task. Esc first closes an open menu, or cancels renaming |
-| Page Up, Page Down | Scroll the session history |
-| Enter, or the ↑ in the task box | Send |
-| Shift+Enter | New line |
-| Cmd or Ctrl with C, V, X, A, Z | Copy, paste, cut, select all, undo |
+| `/now` | Send the waiting message now, stopping the current task |
+| `/quit` | Close Lucy and her DeepSeek tabs |
+| Enter, Shift+Enter | Send, new line |
+| Esc | Stop the current task |
+| Page Up, Page Down | Scroll the chat |
+| Cmd with +, -, 0 | Bigger, smaller or normal text |
+
+Closing the window quits Lucy. She asks first if she's still working.
 
 ## Good to know
 
-**Lucy uses your everyday Chrome.** The scripts it runs can use the sites you
-are signed in to. Lucy's own browser tool only touches tabs it opened, and each
-glows pink around the edges while a task is running, with a "Lucy is using this
-tab" label at the top. Those tabs stay open afterwards so you can see the result.
+**Lucy uses your everyday Chrome,** so her scripts can use the sites you're signed
+in to. Her browser tool only touches tabs it opened. They glow pink with a "Lucy is
+using this tab" label while a task runs, and stay open afterwards.
 
-**Lucy works in the background.** DeepSeek's tab and the tabs Lucy works in are
-in separate windows, and Chrome can be covered the whole time. macOS brings
-Chrome forward when a script opens or closes a window, adds a tab, or opens a
-local file; Lucy puts the app you were using back in front straight away. That
-happens as Lucy starts and quits, and rarely in between.
+**It depends on DeepSeek's current page.** If DeepSeek redesigns it, Lucy may stop
+working until the selectors in `deepseek_chat.py` are updated.
 
-**Pictures of a covered page are copies.** Chrome doesn't draw a page you can't
-see, so Lucy has a second, invisible Chrome draw a copy. Embedded frames, and
-pictures that need a sign-in, may be missing from it.
+**A new version needs the permissions again,** because macOS takes it for another
+app.
 
-**It depends on DeepSeek's current page.** A redesign can break the selectors
-in `PAGE_JS` in `deepseek_chat.py`.
+**What Lucy keeps** is in `~/Library/Application Support/Lucy Terminal`. Your chats
+are in your DeepSeek account.
 
-**If something goes wrong,** `~/Library/Application Support/Lucy/engine.log` says
-more.
+## Building it
 
-## The terminal version
+```bash
+terminal/build.sh
+```
 
-`./Lucy.command` starts the older version that runs in a terminal. It works the
-same way, but has a profile picture and a simpler text box, and macOS keeps its
-permissions for the terminal.
+That makes `dist/Lucy Terminal.app` for Apple silicon and Intel.
+`terminal/build.sh dmg` also makes `dist/Lucy Terminal.dmg`. It needs Apple's
+command line tools (`xcode-select --install`), Python 3.11 from python.org, and:
+
+```bash
+python3.11 -m pip install textual requests beautifulsoup4
+```
+
+With those packages, `python3.11 terminal/main.py` runs Lucy in your own terminal
+instead.
+
+With a paid Apple Developer account you can sign the app, so that macOS doesn't
+stop it on other Macs. Have Apple check it afterwards with `xcrun notarytool submit`
+and attach the result with `xcrun stapler staple`:
+
+```bash
+SIGN="Developer ID Application: Your Name (TEAMID)" terminal/build.sh dmg
+```
 
 ## Files
 
 | File | Role |
 | --- | --- |
-| `app/Lucy.swift` | the app: window, menus, files, starting and quitting |
-| `app/ui/` | what is in the window |
-| `app/build.sh` | puts it all in `dist/Lucy.app` |
-| `engine.py` | the agent loop. The app starts it and shows what it says |
-| `deepseek_chat.py` | connection to Chrome and DeepSeek; also runs on its own as a plain DeepSeek chat |
-| `helpers/lucy_tab.py` | `lucy_tab()`, the browser tool for generated scripts, and the process that runs them |
-| `helpers/screen.py` | `screenshot()` and `attach()` for generated scripts |
-| `helpers/files.py` | attachments: checking and shortening files |
-| `helpers/permissions.py` | the one-time setup, and Chrome's setting |
-| `helpers/history.py` | reads an earlier chat back as tasks |
-| `helpers/Constants.py` | prompts and limits |
+| `terminal/app/` | the Mac app: a window that draws the text screen |
+| `terminal/main.py`, `terminal/window/` | what's in that window, made with [Textual](https://github.com/Textualize/textual) |
+| `terminal/build.sh`, `terminal/python.sh` | put it all in one app |
+| `browser_version.py` | the chats and their DeepSeek tabs |
+| `deepseek_chat.py` | reads and controls DeepSeek's page |
+| `engine.py` | runs the scripts DeepSeek writes |
+| `helpers/talk.py` | the loop of one chat: ask, run, send the output back |
+| `helpers/lucy_tab.py` | `lucy_tab()`, the browser tool for those scripts |
+| `helpers/screen.py` | `screenshot()`, `attach()` and `show()` for those scripts |
+| `helpers/files.py` | attachments |
+| `helpers/permissions.py` | the macOS permissions, and Chrome's setting |
+| `helpers/Constants.py` | the prompts and limits |
 
-Only for the terminal version: `Lucy.command`, `main.py`, `requirements.txt`,
-`helpers/widgets.py`, `helpers/pointer.py` and `helpers/keyboard.py`.
-`helpers/CheckForIntrepreter.py` isn't used at the moment.
+The earlier Windows version is on the
+[`main` branch](https://github.com/raghavkkapoor/LUCY/tree/main).

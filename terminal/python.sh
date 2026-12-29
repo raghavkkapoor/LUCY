@@ -57,8 +57,8 @@ sign_app() {
     shift 2
     find "$PY" -type f \( -name '*.so' -o -name '*.dylib' -o -name Python \) -print0 | xargs -0 codesign "${OPTIONS[@]}" 2>/dev/null
     codesign "${OPTIONS[@]}" --identifier "$name.python" --entitlements "$rights" "$PY/bin/python3" 2>/dev/null
-    # Compiled now, because nothing may be written into the app later.
-    "$PY/bin/python3" -I -m compileall -q -j 0 --invalidation-mode unchecked-hash "$PY/lib/python3.11" "$@" >/dev/null
+    # Compiled now, because nothing may be written into the app later. -s and -B keep the folders of this Mac out of it.
+    "$PY/bin/python3" -I -B -m compileall -q -j 0 -s "$RES" --invalidation-mode unchecked-hash "$PY/lib/python3.11" "$@" >/dev/null
     codesign "${OPTIONS[@]}" --entitlements "$rights" "$APP" 2>/dev/null
     codesign --verify --deep --strict "$APP"
 }
