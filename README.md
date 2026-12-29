@@ -181,4 +181,4 @@ SIGN="Developer ID Application: Your Name (TEAMID)" terminal/build.sh dmg
 | `helpers/Constants.py` | the prompts and limits |
 
 The earlier Windows version is on the
-[`main` branch](https://github.com/raghavkkapoor/LUCY/tree/main).
+[`windows` branch](https://github.com/raghavkkapoor/LUCY/tree/windows).
