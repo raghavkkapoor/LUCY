@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key><string>Lucy Terminal</string>
+	<key>CFBundleDisplayName</key><string>Lucy Terminal</string>
+	<key>CFBundleIdentifier</key><string>app.lucy.terminal</string>
+	<key>CFBundleExecutable</key><string>Lucy Terminal</string>
+	<key>CFBundleIconFile</key><string>Lucy</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>0.3.0</string>
+	<key>CFBundleVersion</key><string>2</string>
+	<key>LSMinimumSystemVersion</key><string>12.0</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSAppleEventsUsageDescription</key><string>Lucy controls apps such as Chrome and Finder to do the tasks you give her.</string>
+	<key>NSDesktopFolderUsageDescription</key><string>Lucy uses the files your tasks are about.</string>
+	<key>NSDocumentsFolderUsageDescription</key><string>Lucy uses the files your tasks are about.</string>
+	<key>NSDownloadsFolderUsageDescription</key><string>Lucy uses the files your tasks are about.</string>
+	<key>NSRemovableVolumesUsageDescription</key><string>Lucy uses the files your tasks are about.</string>
+	<key>NSNetworkVolumesUsageDescription</key><string>Lucy uses the files your tasks are about.</string>
+	<key>NSCalendarsUsageDescription</key><string>Lucy uses your calendar for tasks about it.</string>
+	<key>NSRemindersUsageDescription</key><string>Lucy uses your reminders for tasks about them.</string>
+	<key>NSContactsUsageDescription</key><string>Lucy uses your contacts for tasks about them.</string>
+</dict>
+</plist>

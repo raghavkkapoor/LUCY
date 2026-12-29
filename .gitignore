@@ -180,3 +180,5 @@ cython_debug/
 .cursorignore
 .cursorindexingignore
 .realtimesst.log
+# macOS
+.DS_Store
