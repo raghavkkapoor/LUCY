@@ -1,4 +1,4 @@
-"""What Lucy keeps for the user as plain files in her folder: their instructions, and how tasks ended."""
+"""What Lucy keeps for the user as plain files in her folder: their API key and instructions, and how tasks ended."""
 import contextlib
 import hashlib
 import json
@@ -7,9 +7,11 @@ import os
 from helpers.history import same_text
 
 HOME = os.environ.get("LUCY_HOME") or ""
+KEY = os.path.join(HOME, "api-key.txt")         # for DeepSeek's API
 ABOUT = os.path.join(HOME, "instructions.txt")  # who the user is, and how they want things done
 LONGEST = 10_000                                # characters of that
-RESULTS = os.path.join(HOME, "results")       
+USAGE = os.path.join(HOME, "usage.json")        # see usage.py
+PICTURE = os.path.join(HOME, "picture")         # the profile picture the user chose, if they did
 
 
 def read(path):
@@ -31,6 +33,8 @@ def write(path, text):
         os.remove(path + ".new")
     with open(os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
         f.write(text + "\n")
+        f.flush()
+        os.fsync(f.fileno())  # or a power cut could leave an empty file
     os.replace(path + ".new", path)
 
 

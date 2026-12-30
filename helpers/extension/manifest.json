@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Lucy",
+  "version": "1.0",
+  "description": "Keeps the tabs Lucy works in together in one group, out of your way.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArxWM2VhyMpc9Mve6k68CRmWd5Y/1spvFxI4SGzQ4Jsl+kZXFDy1x4PzpXv9GkgYQTF5lSUvyn3m/fPTyHKINPS7czv2M52mAWJj6AgII0S8mLbiG7Tw7NM/hs9BP47uqZM7tY9WtkVX2x+2ETBynp3XT8EZ1ts/9alSu11JcXP6AU1x2GUXZDgTazTehNcsHATm+954YrS4k5moN9eb1wOb6PJS0cpbm3tamH7QAzuFnC2D0nwr25KlQWXIWv56taHDXVsfYAbiPgZ1tpO05+3ofCd8QGvYRqTmcu0KjCEbO5MJuU1FEFkmlaUt84N8xh4CSjqh0HVKcYw3FE6LygwIDAQAB",
+  "permissions": [
+    "tabGroups",
+    "nativeMessaging",
+    "alarms"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "icons": {
+    "128": "icon.png"
+  },
+  "minimum_chrome_version": "116"
+}

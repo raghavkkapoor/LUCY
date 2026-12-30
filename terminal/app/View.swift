@@ -11,6 +11,7 @@ final class TextScreen: NSView, NSTextInputClient {
     private var colors: [UInt32: CGColor] = [:], glyphs: [String: CGGlyph] = [:], others: [String: CTLine] = [:]
     private var marked = "", shape = NSCursor.arrow, over = (-1, -1), scrolled = CGPoint.zero
     private var heldSince: Date?
+    private var around = Style.gray  // the colour of the edge around the letters: that of the corner
 
     private(set) var size = CGFloat(UserDefaults.standard.double(forKey: "size"))
 
@@ -61,6 +62,11 @@ final class TextScreen: NSView, NSTextInputClient {
         needsDisplay = true
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsDisplay = true
+    }
+
     private func fit() {
         guard bounds.width > 100, bounds.height > 50 else { return }
         let columns = max(20, Int((bounds.width - 2 * edge) / cell.width)), rows = max(5, Int((bounds.height - 2 * edge) / cell.height))
@@ -88,6 +94,8 @@ final class TextScreen: NSView, NSTextInputClient {
             }
         }
         heldSince = nil
+        let corner = screen.full && !screen.cells.isEmpty ? paints(screen.cells[0].style).paper : Style.gray
+        if corner != around { (around, needsDisplay) = (corner, true) }
         for row in 0..<screen.rows where screen.changed[row] {
             setNeedsDisplay(CGRect(x: 0, y: place(0, row).minY, width: bounds.width, height: cell.height))
             screen.changed[row] = false
@@ -114,7 +122,7 @@ final class TextScreen: NSView, NSTextInputClient {
 
     override func draw(_ dirty: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        context.setFillColor(color(Style.gray))
+        context.setFillColor(color(around))
         context.fill(dirty)
         context.textMatrix = .identity
         for row in 0..<screen.rows where place(0, row).insetBy(dx: -edge, dy: 0).intersects(dirty) { draw(row, context) }
@@ -139,7 +147,7 @@ final class TextScreen: NSView, NSTextInputClient {
             let paper = paints(cells[start + from].style).paper
             var to = from + 1
             while to < columns, paints(cells[start + to].style).paper == paper { to += 1 }
-            if paper != Style.gray {
+            if paper != around {
                 context.setFillColor(color(paper))
                 context.fill(place(from, row, to - from))
             }
@@ -157,7 +165,16 @@ final class TextScreen: NSView, NSTextInputClient {
                 let this = cells[start + to], spot = place(to, row, max(1, Int(this.width)))
                 to += 1
                 if this.text == " " || this.text.isEmpty { continue }
-                if let value = this.text.unicodeScalars.first?.value, 0x2500...0x259F ~= value, shape(value, spot, context) { continue }
+                let value = this.text.unicodeScalars.first?.value ?? 0
+                if 0x2500...0x259F ~= value, shape(value, spot, context) { continue }
+                if Picture.first...Picture.last ~= value {
+                    guard let (picture, part) = screen.picture(value) else { continue }
+                    let first = to - 1
+                    while to < columns, (part + to - first) % picture.columns != 0, cells[start + to].style == style,
+                          cells[start + to].text.unicodeScalars.first?.value == value + UInt32(to - first) { to += 1 }
+                    draw(picture, part, place(first, row, to - first), ink, context)
+                    continue
+                }
                 let glyph = glyph(this.text, font)
                 if glyph != 0 {
                     letters.append(glyph)
@@ -173,6 +190,43 @@ final class TextScreen: NSView, NSTextInputClient {
             if style.looks & Style.strike != 0 { context.fill(CGRect(x: run.minX, y: run.minY + base + 4, width: run.width, height: 1)) }
             from = to
         }
+    }
+
+    /// Some places of a picture that are beside each other, starting with this part of it.
+    private func draw(_ picture: Picture, _ part: Int, _ spot: CGRect, _ ink: UInt32, _ context: CGContext) {
+        let scale = window?.backingScaleFactor ?? 2, size = CGSize(width: CGFloat(picture.columns) * cell.width, height: CGFloat(picture.rows) * cell.height)
+        let box = CGRect(x: spot.minX - CGFloat(part % picture.columns) * cell.width,
+                         y: spot.maxY + CGFloat(part / picture.columns) * cell.height - size.height, width: size.width, height: size.height)
+        let side = min(size.width, size.height), place = picture.round ? box.insetBy(dx: (size.width - side) / 2, dy: (size.height - side) / 2) : box
+        let pixels = CGSize(width: (place.width * scale).rounded(.down), height: (place.height * scale).rounded(.down))
+        guard let image = picture.image(for: pixels, scale: scale, ready: { [weak self] in self?.needsDisplay = true }) else { return }
+
+        // One pixel of the picture on one of the screen, if it has enough of them. Small ones may double.
+        let wide = CGFloat(image.width), high = CGFloat(image.height), across = place.width / wide, down = place.height / high
+        var zoom = picture.round ? max(across, down) : min(across, down, 1)
+        if abs(zoom * scale - 1) < 0.03 { zoom = 1 / scale }
+        func snap(_ number: CGFloat) -> CGFloat { (number * scale).rounded() / scale }
+        let frame = CGRect(x: snap(place.midX - wide * zoom / 2), y: snap(place.midY - high * zoom / 2), width: wide * zoom, height: high * zoom)
+
+        context.saveGState()
+        context.clip(to: spot)
+        let edge = picture.round ? CGPath(ellipseIn: place, transform: nil)
+            : CGPath(roundedRect: frame, cornerWidth: min(4, frame.width / 2), cornerHeight: min(4, frame.height / 2), transform: nil)
+        context.addPath(edge)
+        context.clip()
+        context.interpolationQuality = .high
+        let light = max(ink >> 16 & 255, ink >> 8 & 255, ink & 255)
+        if light == 255 {
+            context.draw(image, in: frame)
+        } else {  // something dark lies over it, such as the page behind a question. It doesn't darken what is see-through
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            context.draw(image, in: frame)
+            context.setBlendMode(.sourceAtop)
+            context.setFillColor(CGColor(gray: 0, alpha: 1 - CGFloat(light) / 255))
+            context.fill(frame)
+            context.endTransparencyLayer()
+        }
+        context.restoreGState()
     }
 
     /// The font's own glyph, or 0 if another font has to help.
@@ -297,7 +351,8 @@ final class TextScreen: NSView, NSTextInputClient {
             if held == .control {
                 // Ctrl works like Cmd for the usual shortcuts.
                 let does = ["c": #selector(copy(_:)), "x": #selector(cut(_:)), "v": #selector(paste(_:)), "a": #selector(selectAll(_:)), "z": #selector(undo(_:)), "y": #selector(redo(_:))]
-                if screen.full, let action = does[event.charactersIgnoringModifiers?.lowercased() ?? ""] {
+                let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+                if screen.full || key == "v" && screen.pastes, let action = does[key] {
                     tryToPerform(action, with: nil)
                 } else if let text = event.characters, let first = text.unicodeScalars.first, first.value < 32 {
                     say(text)

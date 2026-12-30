@@ -43,9 +43,6 @@ STOPPED_AFTER = "I stopped you after that code finished. Its output:"
 # The task has taken TASK_HOURS.
 NEW_APPROACH_PROMPT = f"This has taken {TASK_HOURS} hours, so I stopped it. That approach is too slow. Finish the task with a completely different one."
 
-# The message was sent, but no answer came back. Sending it again would only repeat it.
-RESEND_PROMPT = "Your reply didn't arrive. Answer my last message again."
-
 # The reply had neither code nor the stop word.
 NUDGE_PROMPT = f"Reply with one ```python block, or {MAGIC_STOP_WORD} and the result."
 

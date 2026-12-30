@@ -1,7 +1,6 @@
 """The pieces of Lucy's window."""
 import subprocess
 import time
-from threading import Semaphore, Thread
 
 from rich.text import Text
 from textual.app import ComposeResult
@@ -10,11 +9,12 @@ from textual.content import Content
 from textual.containers import Horizontal, HorizontalScroll, Vertical
 from textual.highlight import highlight
 from textual.screen import ModalScreen
-from textual.widgets import Button, Input, Static, Switch
+from textual.widgets import Button, Input, Static, Switch, TextArea
 
 from helpers.app import duration
-from window.files import badge, preview, short_name
+from window.files import badge, short_name
 from window.keyboard import InOrder
+from window.pictures import Picture
 
 HOVER = "#454545"  # behind anything clickable while the mouse is on it
 
@@ -32,14 +32,12 @@ class RemoveFile(Static):
 class FileCard(Vertical):
     """A small preview with the file's name. Clicking it opens the file."""
 
-    WIDTH, HEIGHT = 16, 5
-    loading_previews = Semaphore(4)
+    WIDTH, HEIGHT = 20, 6
 
     DEFAULT_CSS = f"""
-    FileCard {{ width: 16; height: 6; margin-right: 1; background: #2b2b2b; pointer: pointer; }}
+    FileCard {{ width: {WIDTH}; height: {HEIGHT + 1}; margin-right: 1; background: #2b2b2b; pointer: pointer; }}
     FileCard:hover {{ background: {HOVER}; }}
-    FileCard .picture {{ height: 5; width: 16; content-align: center middle; }}
-    FileCard .caption {{ height: 1; width: 16; }}
+    FileCard .caption {{ height: 1; width: {WIDTH}; }}
     FileCard .name {{ width: 1fr; color: #b0b0b0; }}
     RemoveFile {{ width: 3; text-align: center; color: #d6a7b3; }}
     RemoveFile:hover {{ background: #b33a4a; color: #ffffff; }}
@@ -48,26 +46,13 @@ class FileCard(Vertical):
     def __init__(self, path, removable=False):
         super().__init__()
         self.path, self.removable = path, removable
-        self.picture = Static(badge(path, self.WIDTH, self.HEIGHT), classes="picture")
 
     def compose(self) -> ComposeResult:
-        yield self.picture
+        yield Picture(self.path, self.WIDTH, self.HEIGHT, badge(self.path, self.WIDTH, self.HEIGHT))
         with Horizontal(classes="caption"):
             yield Static(Text(short_name(self.path, self.WIDTH - (3 if self.removable else 0))), classes="name")
             if self.removable:
                 yield RemoveFile("\u2715")
-
-    def on_mount(self):
-        Thread(target=self.load, daemon=True).start()
-
-    def load(self):
-        with self.loading_previews:
-            picture = preview(self.path, self.WIDTH, self.HEIGHT)
-        if picture is not None:
-            try:
-                self.app.call_from_thread(self.picture.update, picture)
-            except Exception:
-                pass  # removed, or Lucy is closing
 
     def on_click(self):
         subprocess.Popen(["/usr/bin/open", self.path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -94,25 +79,136 @@ class FileRow(HorizontalScroll):
 # SESSION HISTORY
 # ============================================================
 
-class Message(Vertical):
-    """What the user asked, with any files, on the right."""
+class EditBox(InOrder, TextArea):
+    """Where the user changes a message. Enter sends it, Shift+Enter begins a new line."""
 
-    DEFAULT_CSS = """
-    Message { height: auto; align-horizontal: right; margin: 1 0; }
-    Message .bubble { width: auto; max-width: 80%; border: round #6a6a6a; padding: 0 1; }
-    Message FileRow { width: auto; max-width: 80%; margin-top: 1; }
+    BINDINGS = [Binding("shift+enter", "new_line", "New line", priority=True)]
+
+    def on_mount(self):  # before this, it can't have the focus
+        self.move_cursor(self.document.end)
+        self.focus()
+
+    def action_new_line(self):
+        self.insert("\n")
+
+    def _on_key(self, event):
+        if event.key == "enter":
+            event.stop()
+            event.prevent_default()
+            self.query_ancestor(Message).send()
+
+
+class Message(Vertical):
+    """What the user asked, with any files, on the right. Below it is what they can do with it: always for the last one,
+    and for the others while the mouse is there."""
+
+    DEFAULT_CSS = f"""
+    Message {{ height: auto; margin: 1 0 0 0; }}
+    Message > Horizontal {{ height: auto; align-horizontal: right; }}
+    Message .bubble {{ width: auto; max-width: 80%; border: round #6a6a6a; padding: 0 1; }}
+    Message FileRow {{ width: auto; max-width: 80%; margin-top: 1; }}
+    Message .tools {{ height: 1; visibility: hidden; }}
+    Message .tools Action {{ color: #8c8c8c; }}
+    Message .tools Action:hover {{ color: #ffffff; }}
+    Message.last .tools, Message.over .tools {{ visibility: visible; }}
+    Message.editing .bubble {{ display: none; }}
+    Message.editing .tools {{ display: none; }}
+    Message EditBox, Message EditBox:focus {{
+        width: 80%; height: auto; min-height: 3; max-height: 14; border: round #d6a7b3; background: #222222; color: #ffffff; padding: 0 1;
+        scrollbar-size-vertical: 1; scrollbar-color: #5a5a5a; scrollbar-color-hover: #8a8a8a; scrollbar-color-active: #d6a7b3;
+        scrollbar-background: #222222; scrollbar-background-hover: #222222; scrollbar-background-active: #222222;
+    }}
+    Message .choice {{ height: 1; }}
+    Message .choice Static {{ width: auto; color: #8c8c8c; margin-right: 2; }}
+    Message .choice Button {{ margin-left: 1; min-width: 10; }}
+    Message #cancel {{ background: #4a4a4a; color: #ffffff; }}
+    Message #resend {{ background: #d6a7b3; color: #222222; }}
+    Message #cancel:hover {{ background: #6a6a6a; text-style: bold; }}
+    Message #resend:hover {{ background: #f0c9d4; color: #000000; text-style: bold; }}
     """
 
-    def __init__(self, text, files):
+    def __init__(self, text, files, number=0):
         super().__init__()
-        self.text, self.files = text, files
+        self.text, self.files, self.number = text, files, number  # number: the engine's, or 0 if it can't be changed
+        self.box = None
 
     def compose(self) -> ComposeResult:
-        yield Static(Text(self.text), classes="bubble")
+        with Horizontal():
+            yield Static(Text(self.text), classes="bubble")
         if self.files:
-            with FileRow():
+            with Horizontal(), FileRow():
                 for path in self.files:
                     yield FileCard(path)
+        with Horizontal(classes="tools"):
+            if self.number:
+                yield Action("Edit", self.edit, hint="Change this message and send it again")
+                yield Action("Resend", lambda: self.app.act("edit", id=self.number, text=self.text), hint="Send it again as it is")
+
+    def on_enter(self):
+        self.add_class("over")
+
+    def on_leave(self):
+        self.set_class(self.is_mouse_over, "over")
+
+    def edit(self):
+        if self.box:
+            return
+        self.box = EditBox(self.text, soft_wrap=True)
+        rest = [row for row in self.parent.children[self.parent.children.index(self) + 1:] if isinstance(row, Message)]
+        cancel, resend = Button("Cancel", compact=True, id="cancel"), Button("Send", compact=True, id="resend")
+        cancel.can_focus = resend.can_focus = False
+        self.add_class("editing")
+        self.mount(Horizontal(self.box), Horizontal(*[Static("Replaces everything after it")] * bool(rest), cancel, resend, classes="choice"))
+        self.call_after_refresh(self.scroll_visible, animate=False)
+
+    def stop_editing(self):
+        if self.box:
+            self.box = None
+            self.remove_class("editing")
+            for row in list(self.query("EditBox, .choice")):
+                (row if row.has_class("choice") else row.parent).remove()
+            self.app.editor.focus()
+
+    def send(self):
+        text = self.box.text.strip() if self.box else ""
+        if text:
+            self.stop_editing()
+            self.app.act("edit", id=self.number, text=text)
+
+    def on_text_area_changed(self, event):
+        event.stop()  # it isn't the task box
+
+    def on_button_pressed(self, event):
+        event.stop()
+        if event.button.id == "resend":
+            self.send()
+        else:
+            self.stop_editing()
+
+
+class LeftOpen(Horizontal):
+    """Says that Lucy was closed with something left to do in this chat, and goes on with it."""
+
+    DEFAULT_CSS = """
+    LeftOpen { height: auto; margin-top: 1; border: round #ffff00; padding: 0 1; }
+    LeftOpen Static { width: 1fr; color: #ffff00; }
+    LeftOpen #continue { min-width: 14; margin-left: 2; background: #d6a7b3; color: #222222; text-style: bold; }
+    LeftOpen #continue:hover { background: #f0c9d4; color: #000000; text-style: bold; }
+    """
+
+    def __init__(self, text):
+        super().__init__()
+        self.text = text
+
+    def compose(self) -> ComposeResult:
+        yield Static(self.text, markup=False)
+        go_on = Button("Continue", compact=True, id="continue")
+        go_on.can_focus = False  # typing stays in the task box
+        yield go_on
+
+    def on_button_pressed(self, event):
+        event.stop()
+        self.app.act("continue")
 
 
 class FoldTitle(Static):
@@ -351,10 +447,10 @@ class Queued(Vertical):
             yield RemoveQueued("Remove")
             yield self.note
 
-    def explain(self, can_interrupt):
+    def explain(self, can_interrupt, ready):
         self.button.display = can_interrupt
         files = f"{self.files} attached \u00b7 " if self.files else ""
-        self.note.update(files + ("Waits for the current task" if can_interrupt else "Starts when DeepSeek is ready"))
+        self.note.update(files + ("Waits for the current task" if can_interrupt else "Waits until you continue" if ready else "Starts when DeepSeek is ready"))
 
     def on_button_pressed(self, event):
         event.stop()

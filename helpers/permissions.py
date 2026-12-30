@@ -5,17 +5,14 @@ allow_scripts() then switches on the one Chrome setting Lucy needs, so the user 
 import ctypes
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 from ctypes import byref, c_bool, c_char_p, c_int32, c_long, c_uint32, c_void_p
 
-# Apps that Lucy's scripts often control. macOS asks about each of them once.
-APPS = {
-    "com.google.Chrome": "Chrome", "com.apple.finder": "Finder", "com.apple.systemevents": "System Events",
-    "com.apple.Safari": "Safari", "com.apple.Preview": "Preview", "com.apple.TextEdit": "TextEdit",
-    "com.apple.Notes": "Notes", "com.apple.iCal": "Calendar", "com.apple.reminders": "Reminders", "com.apple.mail": "Mail",
-}
+# The apps that most tasks need. macOS asks about each app once, and about any other when a task first uses it.
+APPS = {"com.google.Chrome": "Chrome", "com.apple.finder": "Finder", "com.apple.systemevents": "System Events"}
 SETTINGS = "x-apple.systempreferences:com.apple.preference.security?Privacy_"
 
 # Each switch in System Settings: its key, its name there, what it's for, and the page it is on.
@@ -97,6 +94,30 @@ def signature(app):
         return subprocess.run(["/usr/bin/codesign", "-d", "-r-", app], capture_output=True, text=True, timeout=10).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         return ""
+
+
+COPIES = """
+ObjC.import('AppKit');
+function run(argv) {
+  if (argv[0] === 'trash') return String($.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError($.NSURL.fileURLWithPath(argv[1]), null, null));
+  const found = $.NSWorkspace.sharedWorkspace.URLsForApplicationsWithBundleIdentifier(argv[1]);
+  return JSON.stringify(ObjC.unwrap(found).map(url => url.path.js));
+}
+"""
+
+
+def other_copies(app, build):
+    """Other versions of this app on the Mac. macOS keeps one entry per app, so allowing one of them locks the other out."""
+    out = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", COPIES, "find", app], capture_output=True, text=True).stdout
+    try:
+        paths = json.loads(out)
+    except ValueError:
+        return []
+    return [path for path in paths if not re.search(r"^/(private|Volumes)/|/\.Trash/", path) and signature(path) not in ("", build)]
+
+
+def put_in_trash(path):
+    subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", COPIES, "trash", path], capture_output=True)
 
 
 def forget(key, app):

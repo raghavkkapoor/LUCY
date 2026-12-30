@@ -34,7 +34,7 @@ lipo -create "$WORK"/lucy-* -output "$APP/Contents/MacOS/Lucy Terminal"
 
 cp terminal/app/Info.plist "$APP/Contents/"
 cp terminal/app/Lucy.icns "$RES/"
-cp engine.py browser_version.py deepseek_chat.py "$RES/lucy/"
+cp engine.py talks.py deepseek.py "$RES/lucy/"
 cp terminal/main.py "$RES/lucy/terminal/"
 rsync -a --exclude=__pycache__ terminal/window "$RES/lucy/terminal/"
 rsync -a --exclude=__pycache__ helpers "$RES/lucy/"

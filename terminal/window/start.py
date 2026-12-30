@@ -1,23 +1,26 @@
-"""What comes before Lucy's window: choosing a mode, and what macOS has to allow. Both are drawn with plain escape codes."""
+"""What comes before Lucy's window the first time: the API key, and what macOS has to allow. Both are drawn with plain escape codes."""
 import codecs
 import os
 import re
 import select
 import shutil
+import subprocess
 import sys
 import termios
 import tty
 
+import deepseek
 from helpers.app import APP_ID, BUILD
-from helpers.permissions import APPS, SWITCHES, ask_about, forget, granted, granted_now, remember, remembered, request
+from helpers import kept, tab_group
+from helpers.permissions import (APPS, SWITCHES, app_call, ask_about, forget, granted, granted_now, may_control, other_copies,
+                                 put_in_trash, remember, remembered, request)
 
 DIM, BOLD, RESET = "\033[2m", "\033[1m", "\033[0m"
 PINK = "\033[1;38;5;181m"  # the closest to Lucy's pink that every terminal has
+BUTTON = "\033[1;38;5;235;48;5;181m"
+AGREE, SKIP = "     Agree and set up     ", "Skip"
 
-MODES = [("Browser", "Limited time only", "Chat through a DeepSeek tab in your Chrome"),
-         ("API", "Standard", "Not available yet, coming soon!")]
-
-KEY = re.compile(r"\x1b\[200~.*?\x1b\[201~|\x1b\[[0-9;]*[A-Za-z~]|\x1bO[A-Za-z]|\x1b[^\[O]|.", re.S)
+KEY = re.compile(r"\x1b\[<[0-9;]*[Mm]|\x1b\[200~.*?\x1b\[201~|\x1b\[[0-9;]*[A-Za-z~]|\x1bO[A-Za-z]|\x1b[^\[O]|.", re.S)
 NAMES = {"\x1b[A": "up", "\x1bOA": "up", "\x1b[B": "down", "\x1bOB": "down",
          "\x1b[C": "right", "\x1bOC": "right", "\x1b[D": "left", "\x1bOD": "left",
          "\x1b[H": "home", "\x1bOH": "home", "\x01": "home", "\x1b[F": "end", "\x1bOF": "end", "\x05": "end",
@@ -59,6 +62,10 @@ class Keys:
             return "text", CONTROL.sub("", text)
         if raw in NAMES:
             return NAMES[raw], ""
+        if mouse := re.fullmatch(r"\x1b\[<(\d+);(\d+;\d+)M", raw):
+            return {"0": "click", "35": "move"}.get(mouse[1], ""), mouse[2]
+        if cursor := re.fullmatch(r"\x1b\[(\d+;\d+)R", raw):
+            return "at", cursor[1]
         return ("text", raw) if raw.isprintable() else ("", "")
 
 
@@ -75,57 +82,113 @@ class Region:
         self.row = row
 
 
-def pick_mode():
-    """Returns the index of the chosen mode, or None to quit."""
-    if not sys.stdin.isatty():
-        return 0
-    pick, note, region = 0, "", Region()
-    with Keys() as keys:
+def ask_key(keys, region):
+    """Ask for the DeepSeek API key, unless there is one from last time. Returns False to quit."""
+    if kept.read(kept.KEY):
+        return True
+    key, note = "", ""
+
+    def draw(note):
+        room = shutil.get_terminal_size((80, 24)).columns - 4
+        shown = key if len(key) < 8 else key[:3] + "\u2022" * min(28, len(key) - 7) + key[-4:]  # enough to recognize it
+        above = [f"{BOLD}Your DeepSeek API key{RESET}", "",
+                 "Lucy talks to DeepSeek through its API, which your DeepSeek credit pays for.",
+                 "Paste your key here. You only have to do this once: it's saved on this Mac.", "",
+                 f"{PINK}\u276f{RESET} {shown[:room]}", ""]
+        region.draw([*above, note[:room] if note else "", f"{DIM}Enter to save it, Tab to get a key on DeepSeek's site, Esc to quit{RESET}"],
+                    5, 2 + len(shown[:room]))
+
+    while True:
+        draw(note)
+        name, text = keys.get()
+        if name in ("esc", "eof"):
+            region.draw([""])
+            return False
+        if name == "tab":
+            subprocess.run(["/usr/bin/open", deepseek.KEYS], capture_output=True)
+        elif name == "text":
+            key, note = key + "".join(text.split()), ""
+        elif name in ("back", "word", "clear"):
+            key, note = key[:-1] if name == "back" else "", ""
+        elif name == "enter" and key:
+            draw("Checking...")
+            try:
+                key = deepseek.clean(key)
+                deepseek.balance(key)  # it is the one that counts: a key without credit is fine, and Lucy says so
+            except deepseek.ApiError as exc:
+                note = f"{exc} Make sure you copied all of it." if exc.kind == "key" else str(exc)
+                continue
+            try:
+                kept.write(kept.KEY, key)
+            except OSError as exc:
+                note = f"The key works, but it couldn't be saved: {exc.strerror}"
+                continue
+            region.draw([""])
+            return True
+
+
+def agreed(keys, draw):
+    """Show what Lucy may do, and wait until the user agrees with a click or Enter. "skip" if they don't want to."""
+    places, shape = [], ""
+    draw(f"{DIM}You only turn Lucy on in each list that opens. She does the rest, then starts.{RESET}", "",
+         f"{BUTTON}{' ' * len(AGREE)}{RESET}", f"{BUTTON}{AGREE}{RESET}   {SKIP}", f"{BUTTON}{' ' * len(AGREE)}{RESET}")
+    sys.stdout.write("\033[?1003h\033[?1006h")  # report the mouse
+    try:
         while True:
-            lines = [f"{BOLD}Choose a mode{RESET}", ""]
-            for i, (name, tag, about) in enumerate(MODES):
-                mark = f"{PINK}❯" if i == pick else " "
-                lines += [f"{mark} {i + 1}. {name}{RESET}{DIM} · {tag}{RESET}", f"     {DIM}{about}{RESET}", ""]
-            lines += [note or f"{DIM}↑/↓ to move, Enter to select, q to quit{RESET}"]
-            region.draw(lines, len(lines) - 1)
-            key, new = keys.get()
-            note = ""
-            if key in ("up", "down"):
-                pick = (pick + (1 if key == "down" else -1)) % len(MODES)
-            elif key == "text" and new in ("1", "2"):
-                pick = int(new) - 1
-            elif key == "eof" or (key == "text" and new.lower() == "q"):
-                region.draw([""])
-                return None
-            elif key == "enter":
-                if pick == 0:
-                    region.draw([""])
-                    return pick
-                note = "API mode is coming soon. Pick Browser for now."
+            sys.stdout.flush()
+            name, text = keys.get()
+            if name == "eof" or text.lower() == "q":
+                raise EOFError
+            if name == "enter" or text.lower() == "s":
+                return "agree" if name == "enter" else "skip"
+            if name in ("click", "move"):
+                places.append((name, *map(int, text.split(";"))))
+                sys.stdout.write("\033[6n")  # where is the cursor, and so the button's last line?
+            elif name == "at" and places:
+                name, x, y = places.pop(0)
+                up = int(text.split(";")[0]) - y
+                over = "agree" if 0 <= up <= 2 and x <= len(AGREE) else "skip" if up == 1 and 0 <= x - len(AGREE) - 3 <= len(SKIP) + 1 else ""
+                if name == "click" and over:
+                    return over
+                if shape != ("pointer" if over else "default"):
+                    shape = "pointer" if over else "default"
+                    sys.stdout.write(f"\033]22;{shape}\033\\")
+    finally:
+        sys.stdout.write("\033[?1003l\033[?1006l\033]22;default\033\\")
 
 
 def set_up(app, keys, region, bring_back, again=False):
-    """Go through everything macOS hasn't allowed yet for app, the one Lucy runs in. Returns False to quit.
+    """Get the user's OK for everything macOS hasn't allowed yet for app, the one Lucy runs in. They agree once, and Lucy
+    goes through it. Returns False to quit, or "restart" if what is on now only counts for a new process.
 
-    With again, also after the user has finished or skipped this before. An updated app needs all of it once more."""
+    With again, also after the user has finished or skipped this before. An updated app needs all of it once more, and so does
+    one that lost something it had."""
     before = remembered().get(app, {})
     updated = bool(before.get("finished")) and before.get("build", "") != BUILD  # macOS takes this for another app then
-    if before.get("finished") and not again and not updated:
+    on, had = granted(), before.get("on", []) if before.get("finished") and not updated else []
+    if set(had) - set(on):
+        on = granted_now()  # this process may still have an old answer
+    lost = bool(set(had) - set(on))
+    if before.get("finished") and not again and not updated and not lost:
         return True
-    on = granted()
-    asked = before.get("apps") and not again and not updated
-    if len(on) == len(SWITCHES) and asked:
-        return True
+    asked = before.get("apps") and not again and not updated and not lost
+    grouped = tab_group.connected() or not again and tab_group.added()
+    refused = not again and before.get("group") == "no"  # they went on without the extension before
+    chrome = app_call("installed", "com.google.Chrome")
 
     current, tried = None, []
+    title = ("Lucy was updated, so macOS needs your OK again" if updated else
+             "macOS took back something Lucy needs" if lost else "Before Lucy starts")
 
     def draw(*below):
         rows = [(key, name, about) for key, name, about, _ in SWITCHES]
-        rows.append(("apps", "Other apps", f"one question each for {len(APPS)} apps, such as Finder and Notes"))
-        lines = [f"{BOLD}{'Setup after the update' if updated else 'One-time setup'}{RESET}", "",
-                 f"macOS needs your OK before {app} can do this for Lucy:", ""]
+        rows.append(("apps", "Other apps", "lets Lucy use " + " and ".join(", ".join(APPS.values()).rsplit(", ", 1))))
+        if chrome:
+            rows.append(("group", "Chrome extension", "keeps Lucy's tabs in one group, out of your way"))
+        lines = [f"{BOLD}{title}{RESET}", "",
+                 "Lucy does tasks on this Mac for you. By agreeing, you let her and the scripts she runs use:", ""]
         for key, name, about in rows:
-            done = asked if key == "apps" else key in on
+            done = {"apps": asked, "group": grouped}.get(key, key in on)
             mark = "✓" if done else f"{PINK}❯" if key == current else " "
             about = about[:max(0, shutil.get_terminal_size((80, 24)).columns - 21)]  # a line that wraps can't be redrawn
             lines.append(f"{mark} {name:<18}{RESET}{DIM}{about}{RESET}")
@@ -136,26 +199,31 @@ def set_up(app, keys, region, bring_back, again=False):
         key, text = keys.get(wait)
         if key == "eof" or text.lower() == "q":
             raise EOFError
-        return key == "enter" or text.lower() == "s" and "s"
+        return key == "enter"
 
     try:
-        draw(f"{DIM}Enter to start, s to skip it for good, q to quit{RESET}")
-        answer = None
-        while not answer:
-            answer = pressed()
-        if answer == "s":
+        if agreed(keys, draw) == "skip":
             region.draw([""])
-            remember(app, finished=True, build=BUILD)
+            remember(app, finished=True, build=BUILD, on=on)
             return True
+
+        for path in other_copies(APP_ID, BUILD) if APP_ID else []:
+            draw(f"There is another version of Lucy in {BOLD}{os.path.dirname(path)}{RESET}. macOS lets only one of them in.",
+                 f"{DIM}Enter to move that one to the Trash, s to keep it{RESET}")
+            while (key := keys.get())[0] != "enter" and key[1].lower() != "s":
+                if key[0] == "eof" or key[1].lower() == "q":
+                    raise EOFError
+            if key[0] == "enter":
+                put_in_trash(path)
 
         for key, name, _, _ in SWITCHES:
             if key in on:
                 continue
             current = key
             tried.append(key)
-            draw(f"Switch on {BOLD}{app}{RESET} under {name}.",
+            draw(f"Turn on {BOLD}{app}{RESET} in the list that just opened: {name}.",
                  f"{DIM}Not in the list? Add it with +. If macOS offers Quit & Reopen, choose Later.{RESET}",
-                 f"{DIM}Lucy goes on by itself. Enter to go on without it{RESET}")
+                 f"{DIM}Lucy goes on by herself. Enter to go on without it{RESET}")
             if APP_ID:
                 forget(key, APP_ID)
             request(key)
@@ -164,23 +232,35 @@ def set_up(app, keys, region, bring_back, again=False):
 
         current = "apps"
         if not asked:
-            for number, bundle in enumerate(APPS, 1):
-                draw(f"Click {BOLD}Allow{RESET} when macOS asks about {APPS[bundle]}.  {DIM}{number} of {len(APPS)}{RESET}")
+            for bundle in APPS:
+                draw(f"Click {BOLD}Allow{RESET} when macOS asks about {APPS[bundle]}.")
                 ask_about(bundle)
             asked = True
             remember(app, apps=True)
+
+        current = "group"
+        if chrome and not grouped and not refused:
+            tab_group.put_in_place()
+            tab_group.show_where()
+            draw(f"In Chrome, turn on {BOLD}Developer mode{RESET} at the top right of the page that just opened.",
+                 f"Then drag the folder {BOLD}Lucy for Chrome{RESET} from Finder onto that page.",
+                 f"{DIM}Lucy goes on by herself. Enter to go on without it{RESET}")
+            while not grouped and not pressed(0.7):
+                grouped = tab_group.connected()
+            if not grouped:
+                tab_group.take_away()
+            remember(app, group="yes" if grouped else "no")
     except EOFError:
         region.draw([""])
         return False
 
-    remember(app, finished=True, build=BUILD)
+    remember(app, finished=True, build=BUILD, on=on)
     current = None
     bring_back()
-    missing = [name for key, name, _, _ in SWITCHES if key not in on]
-    if tried:
-        draw(f"Quit {app} with Cmd+Q and start Lucy again, so everything counts." if set(tried) & {"screen", "disk"} else "All set.",
-             *([f"Not on yet: {', '.join(missing)}", f"To see this again: Set Up Permissions in the {app} menu"] if missing else []),
-             f"{DIM}Enter to carry on now, q to quit{RESET}")
+    missing = [name for key, name, _, _ in SWITCHES if key not in on] + [name for bundle, name in APPS.items() if may_control(bundle) is False]
+    if missing:
+        draw(f"Not on yet: {', '.join(missing)}. Lucy works without, but can't do everything.",
+             f"To see this again: Set Up Permissions in the {app} menu", f"{DIM}Enter to start Lucy, q to quit{RESET}")
         try:
             while not pressed():
                 pass
@@ -188,4 +268,4 @@ def set_up(app, keys, region, bring_back, again=False):
             region.draw([""])
             return False
     region.draw([""])
-    return True
+    return "restart" if tried else True

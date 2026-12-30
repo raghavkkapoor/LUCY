@@ -213,7 +213,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func confirmed(_ question: String, _ yes: String) -> Bool {
         let alert = NSAlert()
         alert.messageText = question
-        alert.informativeText = "This stops the task."
+        alert.informativeText = "You can go on with the task when you open her again."
         alert.addButton(withTitle: yes)
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn
@@ -247,7 +247,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if quitting { return .terminateLater }
-        if busy, !confirmed("Lucy is still working. Quit anyway?", "Quit") { return .terminateCancel }
+        // No question when the Mac shuts down or the user logs out: that would hold it up, and Lucy keeps what she was doing.
+        let why = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))
+        if busy, why == nil, !confirmed("Lucy is still working. Quit anyway?", "Quit") { return .terminateCancel }
         guard program.isRunning else { return .terminateNow }
         quitting = true
         window.orderOut(nil)

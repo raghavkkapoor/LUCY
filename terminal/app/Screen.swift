@@ -45,6 +45,7 @@ final class Screen {
     private(set) var full = false          // a program has the whole screen, as Textual does
     private(set) var mouse = false, pastes = false, focus = false, moreKeys = false  // what it wants to be told, and how
     private(set) var holding = false       // it is in the middle of drawing
+    private(set) var pictures: [Int: Picture] = [:]
     var changed: [Bool] = Array(repeating: true, count: 24)
 
     var answer: (String) -> Void = { _ in }, copy: (String) -> Void = { _ in }
@@ -88,7 +89,7 @@ final class Screen {
     func reset() {
         (style, wraps, wrapNext, last, joins, behind, state, missing) = (Style(), true, false, nil, false, nil, .text, 0)
         (showsCursor, full, mouse, pastes, focus, moreKeys, holding) = (true, false, false, false, false, false, false)
-        (top, bottom, x, y, collected) = (0, rows - 1, 0, 0, [])
+        (top, bottom, x, y, collected, pictures) = (0, rows - 1, 0, 0, [], [:])
         erase(0, rows * columns)
     }
 
@@ -460,9 +461,28 @@ final class Screen {
         switch parts.first {
         case "22": if parts.count > 1 { pointer(parts[1]) }
         case "52": if parts.count > 2, let data = Data(base64Encoded: parts[2]) { copy(String(decoding: data, as: UTF8.self)) }
-        case "9001": if parts.count > 1 { working(parts[1] == "1") }  // main.py's own
+        case "9001": if parts.count > 1 { working(parts[1] == "1") }  // this and the next are main.py's own
+        case "9002": place(text.split(separator: ";", omittingEmptySubsequences: false).map(String.init))
         default: break
         }
+    }
+
+    /// Which file a picture is: 9002;number;columns;rows;round;path in Base64. With only the number, it is gone.
+    private func place(_ about: [String]) {
+        guard about.count > 1, let number = Int(about[1]) else { return }
+        pictures[number] = nil
+        if about.count == 6, let columns = Int(about[2]), let rows = Int(about[3]), columns > 0, rows > 0, columns * rows <= Picture.places,
+           let path = Data(base64Encoded: about[5]) {
+            pictures[number] = Picture(path: String(decoding: path, as: UTF8.self), columns: columns, rows: rows, round: about[4] == "1")
+        }
+        changed = Array(repeating: true, count: rows)
+    }
+
+    /// The picture that a character stands for a part of, and which part that is.
+    func picture(_ character: UInt32) -> (Picture, Int)? {
+        guard Picture.first...Picture.last ~= character, let found = pictures[Int(character - Picture.first) / Picture.places] else { return nil }
+        let part = Int(character - Picture.first) % Picture.places
+        return part < found.columns * found.rows ? (found, part) : nil
     }
 
     /// A line as text.

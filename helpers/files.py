@@ -10,9 +10,8 @@ from html import unescape
 
 from helpers.screen import HOST
 
-MAX_FILES = 20                   # DeepSeek's limits, per message
-MAX_SIZE = 100 * 1024 * 1024
-ROOM = 600_000                   # tokens of text to send with a message. DeepSeek takes 890,000, and these are estimates
+MAX_SIZE = 100 * 1024 * 1024     # bytes of a file that Lucy reads
+ROOM = 600_000                   # tokens of text to send with a message. DeepSeek takes about a million, and these are estimates
 FOLDER_ROOM = 30_000             # and for each file that is only there because its folder was attached
 IMAGES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".ico", ".avif", ".heic", ".heif"}
 SKIP = {"node_modules", "__pycache__", "venv", "site-packages"}  # folders that aren't worth a look
@@ -103,37 +102,6 @@ def clipboard_files(folder, board=""):
     return [p for p in out.splitlines() if os.path.exists(p)]
 
 
-def readable(path, accepts):
-    """Whether DeepSeek can read this kind of file."""
-    return extension(path) in accepts or extension(path) in (".heic", ".heif")
-
-
-def uploads(paths, folder, accepts, room=ROOM):
-    """The files to give DeepSeek for what was attached, at most MAX_FILES, and the names of those that were too
-    long, which are cut to fit in room. What is in folders comes last."""
-    chosen = [u for u in (to_upload(p, folder, accepts) for p in paths if not os.path.isdir(p)) if u][-MAX_FILES:]
-    direct = set(chosen)
-    for path in filter(os.path.isdir, paths):
-        for file in inside(path):
-            if len(chosen) == MAX_FILES:
-                break
-            chosen += filter(None, [to_upload(file, folder, accepts)])
-    chosen = without_copies(chosen)
-
-    # Short files go whole, and the long ones share the room that is left.
-    texts = {path: words(path) for path in chosen}
-    sizes = {path: tokens(text) for path, text in texts.items()}
-    cut = {}
-    for n, path in enumerate(sorted(chosen, key=sizes.get)):
-        share = room // (len(chosen) - n)
-        if path not in direct:
-            share = min(share, FOLDER_ROOM)
-        if sizes[path] > share:
-            cut[path] = shortened(path, texts[path], share / sizes[path], folder)
-        room -= min(sizes[path], share)
-    return [cut.get(path, path) for path in chosen], [os.path.basename(path) for path in chosen if path in cut]
-
-
 def start_and_end(path, text, part):
     """Only the start and end of a text that is too long: this part of the whole, from 0 to 1."""
     size = int(len(text) * part)
@@ -143,39 +111,12 @@ def start_and_end(path, text, part):
             f"[... {len(text) - size:,} characters left out ...]\n\n{text[len(text) - tail:]}")
 
 
-def shortened(path, text, part, folder):
-    """A copy of a file with only the start and end of its text."""
-    copy = os.path.join(tempfile.mkdtemp(dir=folder), os.path.basename(path) + ".txt")
-    with open(copy, "w", encoding="utf-8") as f:
-        f.write(start_and_end(path, text, part))
-    return copy
-
-
 def tokens(text):
     """About how many tokens a text is for DeepSeek, going by its start, middle and end."""
     size, middle = 20_000, len(text) // 2
     sample = text if len(text) <= 3 * size else text[:size] + text[middle:middle + size] + text[-size:]
     pieces = len(re.findall(r"[A-Z]?[a-z]{1,8}|[A-Z]{1,4}|\d{1,3}|[^\W\dA-Za-z_]{1,2}|[^\w\s]|_", sample))
     return int(1.3 * pieces * len(text) / max(1, len(sample)))
-
-
-def words(path):
-    """The text in a file as DeepSeek reads it, or "" for pictures, and for documents too small to be a problem."""
-    kind, size = extension(path), os.path.getsize(path)
-    try:
-        if kind in IMAGES:
-            return ""
-        if kind == ".pdf":
-            return pdf_words(path) if size > 1_000_000 else ""
-        if kind in (".docx", ".pptx", ".xlsx"):
-            return office_words(path, kind) if size > 200_000 else ""
-        if kind in (".doc", ".ppt", ".xls"):
-            return ""
-        with open(path, "rb") as f:
-            data = f.read()
-        return data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8", "replace")
-    except (OSError, ValueError, KeyError, zipfile.BadZipFile, subprocess.TimeoutExpired):
-        return ""
 
 
 def pdf_words(path):
@@ -216,16 +157,3 @@ def office_words(path, kind):
                                       for about, v in cells))
             rows.append("")
         return "\n".join(rows)
-
-
-def to_upload(path, folder, accepts):
-    """The file to give DeepSeek for path, or None if it can't take it."""
-    if not readable(path, accepts) or unreadable(path) or not 0 < os.path.getsize(path) <= MAX_SIZE:
-        return None
-    if extension(path) in (".heic", ".heif"):  # iPhone photos
-        copy = os.path.join(folder, os.path.splitext(os.path.basename(path))[0] + ".jpg")
-        subprocess.run(["/usr/bin/sips", "-s", "format", "jpeg", path, "--out", copy], capture_output=True)
-        return copy if os.path.exists(copy) else None
-    return path if extension(path) in accepts else None
-
-

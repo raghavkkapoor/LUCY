@@ -1,6 +1,6 @@
 """Lucy's window, drawn with text. It shows what the engine says, and passes on what the user does.
 
-The engine is browser_version.py, in the folder above this one. The two talk to each other in messages:
+The engine is talks.py, in the folder above this one. The two talk to each other in messages:
 the engine says something with tell("name", ...), which ends up in hear_name() here. What the user does goes to the
 engine's do_ methods with act("name", ...).
 """
@@ -22,19 +22,19 @@ from textual.events import Key, MouseDown, MouseEvent
 from textual.widgets import OptionList, Static, TextArea
 
 import helpers.app
-from browser_version import WINDOW
 from helpers.app import BAD, FOLDER, LOCK, STOP_REQUESTED, notify
 from helpers.files import clipboard_files
-from window.chats import ChatList, ChatMenu, NameBox, Sidebar
+from talks import WINDOW
+from window.account import AccountBar, AccountPanel, InstructionsBox, KeyBox, initials, own_name, own_picture
+from window.chats import ChatList, ChatMenu, NameBox, Sidebar, SidebarButton
 from window.files import dropped_files, pick_files
 from window.front import bring_lucy_to_front
 from window.keyboard import InOrder, shift_held
 from window.pointer import Pointer
-from window.widgets import HOVER, Action, ChatTitle, Confirm, FileCard, FileRow, Message, Queued, Step, Thought, Toggle, Work
+from window.widgets import HOVER, Action, ChatTitle, Confirm, FileCard, FileRow, LeftOpen, Message, Queued, Step, Thought, Toggle, Work
 
-GREEN, YELLOW, RED, GRAY = "#7ddb5a", "#ffff00", "#ff6b6b", "#8c8c8c"
+YELLOW, RED, GRAY = "#ffff00", "#ff6b6b", "#8c8c8c"
 TONES = {"": "white", "ask": YELLOW, "bad": RED, "quiet": GRAY}
-LOGINS = {"ok": GREEN, "ask": YELLOW, "bad": RED, "wait": GRAY}
 
 
 class Line:
@@ -117,7 +117,7 @@ class TaskBox(InOrder, TextArea):
 
 class LucyWindow(App):
     BINDINGS = [
-        Binding("escape", "stop_task", "Stop the task", priority=True),
+        Binding("escape", "close_open", "Close what is open", priority=True),
         Binding("pageup", "scroll_history(-1)", "Scroll up", priority=True),
         Binding("pagedown", "scroll_history(1)", "Scroll down", priority=True),
     ]
@@ -173,7 +173,7 @@ class LucyWindow(App):
         scrollbar-background-active: #222222;
     }}
 
-    Confirm {{
+    Confirm, KeyBox, InstructionsBox {{
         background: #000000 60%;
     }}
 
@@ -238,17 +238,21 @@ class LucyWindow(App):
         display: none;
     }}
 
+    #show-chats {{
+        display: none;
+        margin-right: 1;
+    }}
+
+    #show-chats.shown {{
+        display: block;
+    }}
+
     #talk {{
         width: 1fr;
     }}
 
     .view {{
         height: auto;
-    }}
-
-    #connection {{
-        width: auto;
-        padding: 0 1;
     }}
 
     .said {{
@@ -329,10 +333,11 @@ class LucyWindow(App):
         self.opened, self.title_now = "", "New chat"
         self.key = None             # the number of the chat on screen
         self.views, self.places = {}, {}    # by that number: a chat's history, and where it was left (None: at its end)
-        self.works, self.steps, self.thoughts, self.lines = {}, {}, {}, {}  # what may still change, by number
+        self.works, self.steps, self.thoughts = {}, {}, {}  # what may still change, by number
         self.busy = self.asking = False     # what the chat on screen is doing
         self.waiting = []                   # numbers of the messages that wait in it
         self.auto = self.think = False
+        self.user = ""              # their name
         self.sidebar_choice = None  # whether the user asked for the sidebar. If not, it shows when there is room
         self.menu_commands = []     # commands listed in the open menu
         self.typed_since = 0        # when the task box last stopped being empty
@@ -348,9 +353,9 @@ class LucyWindow(App):
 
                 with Vertical(id="talk"):
                     with Horizontal(id="session"):
-                        yield Action("\u25e7", self.toggle_sidebar, id="show-chats", hint="Show or hide your chats")
+                        yield SidebarButton("Show your chats", id="show-chats")  # while the sidebar with its own one is hidden
                         yield ChatTitle()
-                        yield Static("", id="connection")
+                        yield AccountBar()
 
                     history = VerticalScroll(id="log-view")
                     history.can_focus = False  # typing stays in the task box
@@ -368,8 +373,7 @@ class LucyWindow(App):
                         yield TaskBox("", id="cmd-input", soft_wrap=True, tab_behavior="indent", placeholder=self.PLACEHOLDER)
                         with Horizontal(id="tools"):
                             yield Action("\U0001f4ce", "/attach", id="attach", hint="Attach files, folders, pictures, etc.")
-                            yield Action("\u2191", lambda: self.editor.action_submit_task(), id="send", hint="Send (Enter)",
-                                         classes="empty")
+                            yield Action("\u2191", self.press_send, id="send", classes="empty")
 
                     with Horizontal(id="bottom"):
                         yield Static("", id="mode-note", markup=False)
@@ -377,6 +381,7 @@ class LucyWindow(App):
                         yield Toggle("auto", False, "Manual", "Auto")
 
         yield ChatMenu()
+        yield AccountPanel()
 
     def on_mount(self):
         self.ui_thread = get_ident()
@@ -388,6 +393,7 @@ class LucyWindow(App):
         helpers.app.APP = Line(self)
         self.run_worker(self.listen())
         Thread(target=self.engine, daemon=True, name="LucyEngine").start()
+        Thread(target=self.find_user, daemon=True).start()
 
     # ---------------- the engine ----------------
 
@@ -421,9 +427,58 @@ class LucyWindow(App):
             except Exception:  # one bad message doesn't cost the rest
                 traceback.print_exc()
 
-    def hear_login(self, text, state):
-        mark = "\u2713" if state == "ok" else "\u25cf"  # a checkmark once the user is logged in, a dot until then
-        self.query_one("#connection", Static).update(Text(f"{mark} {text}", LOGINS[state], no_wrap=True))
+    # ---------------- the user and their account ----------------
+
+    def find_user(self):
+        name, picture = own_name(), own_picture()
+        if not STOP_REQUESTED.is_set():
+            self.call_from_thread(self.show_user, name, picture)
+
+    def show_user(self, name, picture):
+        self.user = name
+        for place in (self.query_one(AccountBar).picture, self.query_one(AccountPanel).picture):
+            place.update(initials(name, *place.room))
+        self.show_picture(picture)
+        self.show_account()
+
+    def show_picture(self, path):
+        for place in (self.query_one(AccountBar).picture, self.query_one(AccountPanel).picture):
+            place.show(path)
+
+    def show_account(self):
+        account = self.query_one(AccountBar)
+        account.name_now = self.user
+        account.draw()
+        self.query_one(AccountPanel).show(account.about, self.user)
+
+    def hear_account(self, **about):
+        self.query_one(AccountBar).about = about
+        self.show_account()
+
+    def hear_ask_key(self, text):
+        if not isinstance(self.screen, KeyBox):
+            self.push_screen(KeyBox(text), lambda _: self.editor.focus())
+
+    def ask_for_key(self):
+        self.query_one(AccountPanel).close()
+        self.hear_ask_key("")
+
+    def ask_for_instructions(self):
+        def done(saved):
+            if saved:
+                self.hear_toast("Saved. Lucy follows your instructions from the next task on.")
+            self.editor.focus()
+
+        self.query_one(AccountPanel).close()
+        self.push_screen(InstructionsBox(), done)
+
+    def hear_key(self, ok, text=""):
+        if isinstance(self.screen, KeyBox):
+            self.screen.answer(ok, text)
+        if ok:
+            self.hear_toast("Lucy uses the new key from now on.")
+
+    # ---------------- what the engine says ----------------
 
     def hear_modes(self, think, auto):
         self.think, self.auto = think, auto
@@ -432,10 +487,14 @@ class LucyWindow(App):
         self.query_one("#mode-note", Static).update("Runs without asking" if auto else "Asks before running")
         self.refresh_menu()
 
+    def tell_app(self, words):
+        """Tell Lucy Terminal.app something that isn't for the screen."""
+        if self.in_app and self._driver:
+            self._driver.write(f"\x1b]{words}\x07")
+
     def hear_working(self, now):
         """In any chat. The app asks before it quits then."""
-        if self.in_app:
-            self._driver.write(f"\x1b]9001;{int(now)}\x07")
+        self.tell_app(f"9001;{int(now)}")
 
     def hear_toast(self, text, title="", tone=""):
         self.notify(text, title=title, severity={"ask": "warning", "bad": "error"}.get(tone, "information"),
@@ -484,12 +543,37 @@ class LucyWindow(App):
         if view:
             await view.remove()
 
-    async def hear_past(self, talk, tasks, whole=True):
+    def mark_last(self, view):
+        """Only the last message always shows what can be done with it."""
+        messages = [row for row in view.children if isinstance(row, Message)]
+        for message in messages:
+            message.set_class(message is messages[-1], "last")
+
+    async def hear_cut(self, talk, id):
+        """A message is being replaced: it goes, with everything after it."""
+        view = await self.view(talk)
+        rows = [*view.children]
+        at = next((i for i, row in enumerate(rows) if isinstance(row, Message) and row.number == id), None)
+        if at is not None:
+            await view.remove_children(rows[at:])
+            self.mark_last(view)
+            self.call_after_refresh(self.screen.refresh)  # after scrolling, Textual can leave parts of what is gone
+
+    async def hear_left(self, talk, text):
+        """Lucy was closed with something left to do in this chat. Without text, that is settled."""
+        view = await self.view(talk)
+        await view.remove_children(LeftOpen)
+        if text:
+            await self.add(talk, LeftOpen(text))
+            if talk == self.key:
+                self.go_to_newest()
+
+    async def hear_past(self, talk, tasks):
         """What was said in a chat before Lucy was opened."""
-        rows = [] if whole else [Static(Text("Older messages are only on DeepSeek's site.", GRAY))]
+        rows = []
         for task in tasks:
             if task["task"]:
-                rows.append(Message(task["task"], [f["path"] for f in task["files"]]))
+                rows.append(Message(task["task"], [f["path"] for f in task["files"]], task["id"]))
             if task["parts"]:
                 rows.append(Work(task["label"], *[
                     Thought(part["thought"], classes="more") if "thought" in part else Step(0, part["label"], part["code"], part["output"])
@@ -498,22 +582,19 @@ class LucyWindow(App):
                 rows.append(self.line(task["result"], task["tone"]))
         await (await self.view(talk)).remove_children()
         await self.add(talk, *rows)
+        self.mark_last(self.views[talk])
         if talk == self.key:
             self.go_to_newest()
 
     def line(self, text, tone):
         return Static(Text(text, TONES[tone]), classes="said")
 
-    async def hear_say(self, talk, id, text, tone):
-        self.lines[id] = self.line(text, tone)
-        await self.add(talk, self.lines[id])
-
-    async def hear_unsay(self, id):
-        if id in self.lines:
-            await self.lines.pop(id).remove()
+    async def hear_say(self, talk, text, tone):
+        await self.add(talk, self.line(text, tone))
 
     async def hear_message(self, talk, id, text, files):
-        await self.add(talk, Message(text, [f["path"] for f in files]))
+        await self.add(talk, Message(text, [f["path"] for f in files], id))
+        self.mark_last(self.views[talk])
         if talk == self.key:
             self.go_to_newest()
 
@@ -611,8 +692,9 @@ class LucyWindow(App):
             if task["id"] not in shown:
                 shown[task["id"]] = Queued(task["id"], task["text"], task["files"])
                 await box.mount(shown[task["id"]], before=at if at < len(box.children) else None)
-            shown[task["id"]].explain(busy)
+            shown[task["id"]].explain(busy, ready)
         self.refresh_menu()
+        self.show_send()
 
     # ---------------- chats ----------------
 
@@ -625,9 +707,6 @@ class LucyWindow(App):
         self.act("open", chat=chat)
         self.editor.focus()
 
-    def more_chats(self):
-        self.act("more")
-
     def rename_chat(self, chat, title):
         """Give a chat another title. Without a chat, the open one."""
         self.act("rename", chat=chat, title=title)
@@ -636,7 +715,7 @@ class LucyWindow(App):
         self.act("pin", chats=chats, pin=pin)
 
     def delete_chats(self, chats):
-        """Delete chats from DeepSeek, if the user agrees."""
+        """Delete chats, if the user agrees."""
         many, about = len(chats) > 1, [chat for chat in self.chats if chat["id"] in chats]
         if any(chat["state"] in ("busy", "ask") for chat in about):
             self.hear_toast(f"Lucy is working in {'one of these chats' if many else 'this chat'}. Stop her there first.", tone="ask")
@@ -649,14 +728,16 @@ class LucyWindow(App):
             self.editor.focus()
 
         question = f"Delete {len(chats)} chats?" if many else f"Delete \u201c{about[0]['title'] if about else 'this chat'}\u201d?"
-        self.push_screen(Confirm(question, f"{'They' if many else 'It'}'{'re' if many else 's'} deleted from your DeepSeek account and can't be "
-                                 f"recovered. Links you shared to {'them' if many else 'it'} stop working.", "Delete"), decided)
+        self.push_screen(Confirm(question, f"{'They' if many else 'It'}'{'re' if many else 's'} only on this Mac and can't be recovered.", "Delete"), decided)
 
     def show_sidebar(self, width=0):
         width = width or self.size.width
         shown = width >= 100 if self.sidebar_choice is None else self.sidebar_choice
         self.query_one("#sidebar").set_class(not shown, "hidden")
-        self.query_one("#mode-note").visible = width - 32 * shown >= 80  # it would be cut off
+        self.query_one("#show-chats").set_class(not shown, "shown")
+        room = width * 95 // 100 - (32 if shown else 5)
+        self.query_one("#mode-note").visible = room >= 76  # it would be cut off
+        self.query_one(AccountBar).fit(room)
 
     def toggle_sidebar(self):
         self.sidebar_choice = self.query_one("#sidebar").has_class("hidden")
@@ -664,6 +745,7 @@ class LucyWindow(App):
 
     def on_resize(self, event):
         self.query_one(ChatMenu).close()
+        self.query_one(AccountPanel).close()
         self.show_sidebar(event.size.width)  # self.size is still the old one
 
     # ---------------- attached files ----------------
@@ -675,6 +757,7 @@ class LucyWindow(App):
             await shown[path].remove()
         await row.mount(*[FileCard(path, removable=True) for path in paths if path not in shown])
         row.display = bool(paths)
+        self.call_after_refresh(self.screen.refresh)  # after scrolling, Textual can leave parts of what is gone
         self.editor.focus()
 
     def pick_files(self):
@@ -701,7 +784,7 @@ class LucyWindow(App):
 
     async def on_event(self, event):
         if isinstance(event, MouseDown) and not event.is_forwarded:  # it comes by again after the widget had it
-            for menu in self.query(ChatMenu):
+            for menu in [*self.query(ChatMenu), *self.query(AccountPanel)]:
                 menu.pressed(event)
             for box in self.query(NameBox):
                 if not box.region.contains(int(event.screen_x), int(event.screen_y)):
@@ -720,22 +803,25 @@ class LucyWindow(App):
     def on_unmount(self):
         self.pointer.leave()
 
-    def action_stop_task(self):
-        """Esc closes what is open first, and only then stops the task."""
-        if isinstance(self.screen, Confirm):
+    def action_close_open(self):
+        """Esc closes what is open, one thing at a time."""
+        editing = [message for message in self.query(Message) if message.box]
+        if isinstance(self.screen, (Confirm, KeyBox, InstructionsBox)):
             self.screen.dismiss(False)
         elif self.query_one(ChatMenu).display:
             self.query_one(ChatMenu).close()
+        elif self.query_one(AccountPanel).display:
+            self.query_one(AccountPanel).close()
         elif self.query(NameBox):
             self.query_one(NameBox).close()
+        elif editing:
+            next((message for message in editing if message.box.has_focus), editing[-1]).stop_editing()
         elif self.query_one(ChatTitle).has_class("editing"):
             self.query_one(ChatTitle).stop_editing()
         elif self.menu_commands:
             self.show_menu([])
         elif self.query_one(ChatList).picked is not None:
             self.query_one(ChatList).select(None)
-        elif self.busy:
-            self.act("stop")
 
     def on_switch_changed(self, event):
         self.act(event.switch.id, on=event.value)
@@ -752,7 +838,7 @@ class LucyWindow(App):
             ("/attach", "Attach files or folders, or drop them here"),
             ("/think", switch("DeepThink", self.think)),
             ("/auto", switch("auto mode", self.auto)),
-            ("/quit", "Close Lucy and its DeepSeek tabs"),
+            ("/quit", "Close Lucy"),
         ]
 
     def refresh_menu(self):
@@ -795,7 +881,7 @@ class LucyWindow(App):
 
     def on_text_area_changed(self, event):
         text, now = self.editor.text, time.monotonic()
-        self.query_one("#send").set_class(not text.strip(), "empty")
+        self.show_send()
         if self.follow:
             self.call_after_refresh(self.go_to_newest)  # the box grows with the text
         if not text:
@@ -810,6 +896,23 @@ class LucyWindow(App):
                 self.act("attach", paths=files)
                 return
         self.refresh_menu()
+
+    def can_stop(self):
+        """Whether the button in the task box stops Lucy. With something typed, it sends that."""
+        return self.busy and not self.editor.text.strip()
+
+    def show_send(self):
+        button, stop = self.query_one("#send"), self.can_stop()
+        button.update("\u25a0" if stop else "\u2191")
+        button.tooltip = "Stop" if stop else "Send (Enter)"
+        button.set_class(not stop and not self.editor.text.strip(), "empty")
+
+    def press_send(self):
+        if self.can_stop():
+            self.act("stop")
+            self.editor.focus()
+        else:
+            self.editor.action_submit_task()
 
     def run_command(self, word):
         if word == "/think":

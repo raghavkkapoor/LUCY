@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lucy: type a task, and she does it on your computer</title>
+<meta name="description" content="Lucy does tasks on your computer. Type what you want, and she writes and runs small scripts until it's done. For macOS and Windows.">
+<meta property="og:title" content="Lucy">
+<meta property="og:description" content="Type a task, and Lucy does it on your computer.">
+<meta property="og:image" content="https://lucy-agent.surge.sh/lucy.png">
+<meta name="theme-color" content="#222222">
+<link rel="icon" href="icon.png">
+<style>
+  :root { --pink: #d6a7b3; --dim: #a8a8a8; --line: #3a3a3a; }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: #222; color: #fff; font: 17px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  main, footer { max-width: 880px; margin: 0 auto; padding: 0 24px; }
+  a { color: var(--pink); }
+  a:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+  header { text-align: center; padding: 72px 0 56px; }
+  header img { width: 88px; height: 88px; }
+  h1 { font-size: clamp(34px, 6vw, 52px); line-height: 1.12; letter-spacing: -.02em; margin: 20px 0 16px; text-wrap: balance; }
+  header p { color: var(--dim); font-size: 19px; max-width: 34em; margin: 0 auto; text-wrap: balance; }
+  .get { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin-top: 34px; }
+  .get a { display: block; min-width: 250px; padding: 14px 26px; border: 2px solid var(--pink); border-radius: 14px; color: #fff; font-weight: 650; text-decoration: none; }
+  .get small { display: block; font-size: 14px; font-weight: 400; color: var(--dim); }
+  .get .main { background: var(--pink); color: #222; }
+  .get .main small { color: #4a3239; }
+  .get a:hover { background: #f0c9d4; border-color: #f0c9d4; color: #111; }
+  .get a:hover small { color: #4a3239; }
+  .shot { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 14px; }
+  .points { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 32px; padding: 56px 0; }
+  h2 { font-size: 19px; margin-bottom: 6px; }
+  .points p, .start li, .start p { color: var(--dim); }
+  .start { border-top: 1px solid var(--line); padding: 40px 0 32px; }
+  .start h2 { font-size: 24px; margin-bottom: 14px; }
+  .start ol { padding-left: 1.3em; margin-bottom: 18px; }
+  .start li { margin-bottom: 8px; }
+  .start strong { color: #fff; font-weight: 600; }
+  footer { padding-bottom: 48px; font-size: 15px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="icon.png" alt="" width="88" height="88">
+    <h1>Type a task. Lucy does it.</h1>
+    <p>Lucy writes and runs small scripts on your computer until the task is done, then shows you the result.</p>
+    <div class="get">
+      <a class="main" href="https://github.com/raghavkkapoor/LUCY/releases/latest/download/Lucy-Terminal.dmg">Download for macOS<small>macOS 12 or later</small></a>
+      <a href="https://github.com/raghavkkapoor/LUCY/archive/refs/heads/windows.zip">Download for Windows<small>Early version, fewer features</small></a>
+    </div>
+  </header>
+
+  <img class="shot" src="lucy.png" width="1600" height="1018" alt="Lucy's window on macOS. The task: sort the screenshots on my desktop into folders by month. Lucy's answer lists the three folders she made.">
+
+  <section class="points">
+    <div><h2>Out of your way</h2><p>She works in the background. In Chrome, her tabs sit in their own group in the window you're using.</p></div>
+    <div><h2>Asks first</h2><p>Read each script and click Run or Deny. Switch to auto for tasks you trust her with.</p></div>
+    <div><h2>Several at once</h2><p>Start a task, open another chat, and start the next one.</p></div>
+  </section>
+
+  <section class="start">
+    <h2>Getting started on a Mac</h2>
+    <ol>
+      <li>Get a <a href="https://platform.deepseek.com/api_keys">DeepSeek API key</a> with a little credit. DeepSeek does the thinking, so your messages, your attachments and what her scripts find go there.</li>
+      <li>Drag Lucy Terminal to Applications and open it. macOS blocks it the first time: go to <strong>System Settings ▸ Privacy &amp; Security</strong> and click <strong>Open Anyway</strong>.</li>
+      <li>Paste your key and follow the setup.</li>
+    </ol>
+    <p><strong>On Windows:</strong> unzip the download and open <strong>Lucy.bat</strong>. It installs Python 3.11 if you don't have it, and asks for administrator rights.</p>
+  </section>
+</main>
+<footer><a href="https://github.com/raghavkkapoor/LUCY">Code and full guide on GitHub</a></footer>
+</body>
+</html>

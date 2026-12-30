@@ -1,6 +1,6 @@
 """The basics: talking to the window, running code and attached files.
 
-browser_version.py has the Window, built on Screen here and on what helpers/talk.py adds.
+talks.py has the Window, built on Screen here and on what helpers/talk.py adds.
 """
 import itertools
 import json
@@ -33,7 +33,6 @@ BUILD = permissions.signature(ENGINE.rpartition("/Contents/")[0])  # macOS gives
 LOCK = RLock()              # held while anything on screen changes
 IDS = itertools.count(1)    # every task, step and chat on screen has a number
 APP = None                  # where lines for the window go, see Line in terminal/window/lucy.py
-LOGIN = {"text": "Connecting", "state": "wait"}  # what the top right says
 
 # How a message looks: ordinary, waiting for the user or a warning, a failure, or a side note.
 NORMAL, ASK, BAD, QUIET = "", "ask", "bad", "quiet"
@@ -54,12 +53,6 @@ def tell(what, **about):
             APP.flush()
         except (OSError, ValueError):
             pass  # it is closing
-
-
-def connection(label, state="wait"):
-    """Show how Lucy gets on with DeepSeek. state: "ok", "wait", "ask" or "bad"."""
-    LOGIN.update(text=label, state=state)
-    tell("login", **LOGIN)
 
 
 def notify(text, title="", tone=NORMAL):
@@ -261,6 +254,16 @@ def run_python_code(talk, scripts, show=lambda output: None):
 # WHAT IS ON SCREEN
 # ============================================================
 
+def user_is_here():
+    """Whether Lucy's window is the one the user works in now."""
+    try:
+        front = subprocess.run(["/usr/bin/lsappinfo", "front"], capture_output=True, text=True, timeout=3).stdout.strip()
+        app = subprocess.run(["/usr/bin/lsappinfo", "info", "-only", "bundleid", front], capture_output=True, text=True, timeout=3).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+    return not APP_ID or f'"{APP_ID}"' in app
+
+
 def listed(names):
     """A few names in a sentence."""
     if len(names) > 3:
@@ -274,8 +277,8 @@ def shorten(text, limit=300):
 
 
 def finished(result):
-    """The message a task ends with, and how it looks: a question waits for the user."""
-    return result, ASK if result.endswith("?") else NORMAL
+    """The message a task ends with, and how it looks: like everything Lucy says herself."""
+    return result, NORMAL
 
 
 def past_tasks(past):
@@ -298,10 +301,11 @@ def past_tasks(past):
 
 
 class Waiting:
-    """A message that waits for its turn. instead is the number of an earlier one that it replaces."""
+    """A message that waits for its turn. instead is the number of an earlier one that it replaces. With left, it is the task
+    that was going on when Lucy was closed, see BaseTalk."""
 
-    def __init__(self, text, files=(), instead=None):
-        self.id, self.text, self.files, self.instead = next(IDS), text, list(files), instead
+    def __init__(self, text, files=(), instead=None, left=None):
+        self.id, self.text, self.files, self.instead, self.left = next(IDS), text, list(files), instead, left
 
 
 def locked(method):

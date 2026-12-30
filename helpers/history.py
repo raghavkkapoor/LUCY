@@ -13,7 +13,7 @@ ATTACHED = re.compile(r"\n+Attached:\n(- .*)", re.S)
 REMINDER = re.compile(r"\n+If that finishes the task, reply .*", re.S)
 FINISHED = re.compile(r"\n?That finished the task: (.*)", re.S)
 DENIED = re.compile(r"I denied that block, so nothing ran\.(?: Do this instead: (.*))?", re.S)
-NOT_A_TASK = re.compile(r"Reply with one ```python block|Your reply didn't arrive|I stopped your last reply, so nothing in it ran")
+NOT_A_TASK = re.compile(r"Reply with one ```python block|I stopped your last reply, so nothing in it ran")
 # The rules with the user's own instructions, up to the task. Those can have a line in them that starts with "Task:" too.
 RULES = re.compile(r"(You are Lucy,(?:(?!<about_me>).)*?(?:<about_me>.*?</about_me>\s*)?)\n+Task: ?", re.S)
 OUT_OF_TIME = re.compile(r"(?:^|\n\n)This has taken \d+ hours, so I stopped it\.")

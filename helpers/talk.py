@@ -1,7 +1,7 @@
-"""What a chat and the window around it do, whatever way DeepSeek is reached.
+"""What a chat and the window around it do, apart from asking DeepSeek and keeping the chats.
 
 A BaseTalk is one chat. It works on its messages one after the other, on a thread of its own, so several chats can work
-at once. browser_version.py builds its Talk, which knows how to ask DeepSeek, and its Window on this.
+at once. talks.py builds its Talk, which knows how to ask DeepSeek, and its Window on this.
 """
 import json
 import os
@@ -11,9 +11,9 @@ import traceback
 from queue import Queue
 from threading import Event, Thread
 
-from deepseek_chat import ChatError
-from helpers import kept
+from helpers import kept, tab_group
 from helpers.app import *
+from helpers.chrome import ChromeError
 from helpers.Constants import *
 from helpers.files import ROOM, inside
 from helpers.history import knows, step_name, told_later
@@ -28,8 +28,7 @@ class Asked:
         self.id = next(IDS)                 # its number on screen
         self.text, self.files = text, list(files)
         self.unseen, self.stopped = unseen, stopped  # how the chat stood before it, see BaseTalk
-        self.sent = ""                      # the message DeepSeek got for it, once that is there,
-        self.alone = False                  # and whether that is the first in its chat
+        self.at = None                      # the number of its message in the chat, once it is there
 
 
 class BaseTalk:
@@ -54,11 +53,14 @@ class BaseTalk:
         self.review = None                  # (step, answer) while a command waits for the user
         self.work = None                    # the current task's status line
         self.news = False                   # something happened that the user hasn't seen
+        self.ran, self.so_far = False, ""   # whether the last script was started, and what it has printed
+        self.left = None                    # the task that was going on when Lucy was closed: {"text", "files", "at", "ran", "output"}
+        self.paused = False                 # Lucy was closed with work left here. It waits until the user wants it to go on
         self.room = ROOM                    # how much text in files DeepSeek gets with a message
         self.folder = tempfile.mkdtemp(dir=FOLDER)
         self.tabs_file, self.shots_file = (os.path.join(self.folder, name) for name in ("tabs.json", "shots.txt"))
         with open(self.tabs_file, "w", encoding="utf-8") as f:
-            json.dump({"pid": 0, "home": "", "tabs": {}}, f)
+            json.dump({"pid": 0, "tabs": {}}, f)
         self.begin("", [])
 
     def begin(self, task, files):
@@ -83,13 +85,7 @@ class BaseTalk:
 
     def say(self, message, tone=NORMAL):
         """Show a message in this chat."""
-        id = next(IDS)
-        self.tell("say", id=id, text=visible(message), tone=tone)
-        return id
-
-    def unsay(self, id):
-        """Take such a message away again, because it isn't true any more."""
-        tell("unsay", id=id)
+        self.tell("say", text=visible(message), tone=tone)
 
     def status(self, label, detail=""):
         """Show what Lucy is doing right now, in the status line of the current task."""
@@ -117,8 +113,12 @@ class BaseTalk:
         raise NotImplementedError
 
     def exchange(self, text, files=()):
-        """Send text with files and return DeepSeek's reply, or None if it was interrupted."""
+        """Send text with files and return DeepSeek's reply, or None if it was interrupted. Without text, DeepSeek replies to
+        what is there already."""
         raise NotImplementedError
+
+    def keep_state(self):
+        """Keep what is left to do here, in case Lucy is closed in the middle of it."""
 
     def task_text(self):
         """The task, with where its files are on this Mac so that code can use them too."""
@@ -140,6 +140,10 @@ class BaseTalk:
         earlier = [(shorten(task), shorten(result)) for task, result in self.tasks[-10:]] if lost else []
         text = fresh_prompt(self.rules, self.task_text(), earlier, self.steps, self.code, self.output)
         return f"{unseen}\n\n{text}" if unseen and not lost else text
+
+    def last_answer(self):
+        """The reply of DeepSeek that nothing was done with yet, or None if it has to reply first."""
+        raise NotImplementedError
 
     def next_message(self, text):
         """text as the next message, after anything DeepSeek hasn't been told."""
@@ -176,16 +180,35 @@ class BaseTalk:
         """Have DeepSeek forget these messages too, at the latest with the next one. They are the last in the chat."""
         raise NotImplementedError
 
-    def run_task(self, task, files):
-        """Work on a task, with its steps behind one status line in the history, then show the result."""
+    def give_up(self):
+        """The user does something else than to go on with what was left when Lucy was closed."""
+        left, self.left, self.paused = self.left, None, False
+        if left:
+            self.tasks[-1] = self.tasks[-1][0], self.stop(*self.last_words(left))[0]
+        self.window.show_left(self)
+
+    def last_words(self, left):
+        """What DeepSeek should know of the task that was left."""
+        if left["ran"]:
+            return STOPPED_CODE, left["output"]
+        return [STOPPED_REPLY] if self.last_answer() else []
+
+    def run_task(self, task, files, left=None):
+        """Work on a task, with its steps behind one status line in the history, then show the result. With left, go on with
+        the one that was going on when Lucy was closed."""
         self.begin(task, files)
-        self.asked.append(Asked(task, files, self.unseen, self.stopped))
-        self.tell("message", id=self.asked[-1].id, text=visible(task), files=[about_file(f) for f in files])
+        self.ran, self.so_far = False, ""
+        if left:
+            self.tasks.pop()
+        else:
+            self.asked.append(Asked(task, files, self.unseen, self.stopped))
+            self.tell("message", id=self.asked[-1].id, text=visible(task), files=[about_file(f) for f in files])
         self.work = self.start_work()
+        self.keep_state()
         result, tone, label = "It failed.", NORMAL, "Failed after"
 
         try:
-            result, tone = self.work_on_task()
+            result, tone = self.work_on_task(left)
             label = "Stopped after" if self.stopped else "Worked for" if self.steps else "Thought for"
         except Exception as exc:
             result, tone = f"It failed: {exc}", BAD
@@ -199,16 +222,19 @@ class BaseTalk:
 
         if not self.stopped:
             self.say(result, tone)
-            if tone == NORMAL and not STOP_REQUESTED.is_set():
+            if tone == NORMAL and not result.endswith("?") and not STOP_REQUESTED.is_set():
                 self.show_things()
 
     def show_things(self):
-        """Open what the task was about in front of the user."""
+        """Open what the task was about in front of the user. If they are busy in another app, a tab only waits in the Lucy
+        group, which is unfolded."""
         for thing in self.to_show:
             if "tab" in thing:
                 try:
-                    Page(*thing["tab"]).front()
-                except ChatError:
+                    page = Page(*thing["tab"])
+                    if user_is_here() or not tab_group.unfold(page.pid, page.tab):
+                        page.front()
+                except ChromeError:
                     pass  # it was closed
             else:
                 tell("show", **thing)
@@ -223,16 +249,18 @@ class BaseTalk:
         self.unseen = "\n".join([self.unseen, *told]).strip()
         return "Stopped by me before it was finished.", ASK
 
-    def work_on_task(self):
+    def work_on_task(self, left=None):
         """Returns the message to finish with, and how it looks."""
-        text = self.next_message((OVERRIDE_PROMPT if self.stopped else "") + self.task_text())
-        files = self.files
+        text, files = None, []
+        if not left:
+            text, files = self.next_message((OVERRIDE_PROMPT if self.stopped else "") + self.task_text()), self.files
         self.stopped = False
         nudges = 0
 
         while True:
             self.replying = False
-            answer = self.exchange(text, files)
+            again, left = left, None
+            answer = again and self.last_answer() or self.exchange(text, files)
 
             if self.cancel.is_set():
                 return self.stop(*[STOPPED_REPLY] * self.replying)
@@ -253,7 +281,7 @@ class BaseTalk:
             if not scripts:
                 nudges += 1
                 if nudges == 3:
-                    return f"Lucy stopped without finishing. DeepSeek said:\n{prose or '(nothing)'}", ASK
+                    return f"Lucy stopped without finishing. DeepSeek said:\n{prose or '(nothing)'}", NORMAL
                 text, files = NUDGE_PROMPT, []
                 continue
 
@@ -262,8 +290,10 @@ class BaseTalk:
             name = visible(step_name(self.code))
             step = Step(self.work, name, visible(self.code))
 
-            asked, answer = time.monotonic(), Queue()
-            self.window.ask_review(self, step, answer)
+            asked, answer, started = time.monotonic(), Queue(), bool(again and again["ran"])
+            if started:
+                self.say("This script had already started when Lucy was closed. Run it again?", ASK)
+            self.window.ask_review(self, step, answer, always=started)
             run, note, files = answer.get()
             self.deadline += time.monotonic() - asked  # waiting for the user isn't work
             self.shots = files
@@ -283,8 +313,12 @@ class BaseTalk:
                 output = visible(output.strip())
                 if output:
                     self.status(name, output.rpartition("\n")[2])
-                    step.output(trim(output), live=True)
+                    self.so_far = trim(output)
+                    step.output(self.so_far, live=True)
+                    self.keep_state()
 
+            self.ran, self.so_far = True, ""
+            self.keep_state()
             self.output, worked = run_python_code(self, scripts, progress)
             self.status(name)
             step.output(visible(self.output))
@@ -329,7 +363,7 @@ class BaseTalk:
 
     def can_work(self):
         """Whether there is something to do, and DeepSeek can be reached."""
-        return bool(self.queue) and self.window.ready()
+        return bool(self.queue) and not self.paused and self.window.ready()
 
     def wake(self):
         """Start working on the messages that wait, if there are any."""
@@ -344,6 +378,7 @@ class BaseTalk:
                 self.busy = self.can_work() and not STOP_REQUESTED.is_set()
                 if not self.busy:
                     self.running = False
+                    self.keep_state()
                     self.window.changed(self)
                     return
                 task = self.queue.pop(0)
@@ -352,7 +387,7 @@ class BaseTalk:
             try:
                 if task.instead:
                     self.go_back(task.instead)
-                self.run_task(task.text, task.files)
+                self.run_task(task.text, task.files, task.left)
             except Exception as exc:
                 self.failed(exc)
             finally:
@@ -403,7 +438,7 @@ class BaseWindow(Screen):
 
     def state(self, talk):
         """What the mark beside a chat says."""
-        return "" if talk is None else "ask" if talk.review else "busy" if talk.busy else "news" if talk.news else ""
+        return "" if talk is None else "left" if talk.paused else "ask" if talk.review else "busy" if talk.busy else "news" if talk.news else ""
 
     @locked
     def show_talk(self, talk):
@@ -438,6 +473,13 @@ class BaseWindow(Screen):
             talk.news = True
             notify(visible(text), title=talk.title, tone=tone)
 
+    def show_left(self, talk):
+        """Say that Lucy was closed with something left to do in this chat, or take that away again."""
+        text = ""
+        if talk.paused:
+            text = "Lucy was closed before this was finished." if talk.left else "Lucy was closed before she got to this."
+        talk.tell("left", text=text)
+
     # ---------------- messages that wait ----------------
 
     @locked
@@ -448,7 +490,12 @@ class BaseWindow(Screen):
 
     def add_task(self, talk, text, files=()):
         self.keep(talk, text)
-        talk.queue.append(Waiting(text, files))
+        if talk.paused:
+            talk.give_up()
+            talk.queue.insert(0, Waiting(text, files))
+        else:
+            talk.queue.append(Waiting(text, files))
+        talk.keep_state()
         if talk.running or not self.ready():
             self.changed(talk)
         talk.wake()
@@ -466,11 +513,11 @@ class BaseWindow(Screen):
     # ---------------- manual and auto ----------------
 
     @locked
-    def ask_review(self, talk, step, answer):
-        """Put (run, note, files) in answer: at once in auto mode, else when the user has decided."""
+    def ask_review(self, talk, step, answer, always=False):
+        """Put (run, note, files) in answer: at once in auto mode, else when the user has decided. With always, ask in any case."""
         if talk.cancel.is_set() or STOP_REQUESTED.is_set():
             answer.put((False, "", []))
-        elif self.auto:
+        elif self.auto and not always:
             answer.put((True, "", []))
         else:
             talk.review = step, answer
@@ -511,9 +558,7 @@ class BaseWindow(Screen):
     def do_show(self):
         """Tell the window everything it shows."""
         self.listed, self.working = None, False
-        tell("login", **LOGIN)
         tell("modes", think=self.think, auto=self.auto)
-        tell("about", text=kept.read(kept.ABOUT))
         for talk in dict.fromkeys([*self.talks.values(), self.talk]):
             tell("talk", key=talk.key)
             self.repeat(talk)
@@ -542,8 +587,12 @@ class BaseWindow(Screen):
         asked = next((a for a in talk.asked if a.id == id), None)
         if not text or asked is None:
             return
-        talk.queue = [task for task in talk.queue if not task.instead]
+        if talk.paused:
+            talk.left, talk.paused = None, False
+            self.show_left(talk)
+        talk.queue = [task for task in talk.queue if not task.instead and not task.left]
         talk.queue.insert(0, Waiting(text, still_there(asked.files), id))
+        talk.keep_state()
         if talk.busy:
             self.stop_work(talk)
         if talk.running or not self.ready():
@@ -566,12 +615,29 @@ class BaseWindow(Screen):
             if talk.busy and (task.id == id or id is None):
                 talk.queue.remove(task)
                 talk.queue.insert(0, task)
+                talk.keep_state()
                 self.stop_work(talk)
                 break
 
     def do_unqueue(self, id):
-        self.talk.queue = [task for task in self.talk.queue if task.id != id]
-        self.show_queue()
+        talk = self.talk
+        talk.queue = [task for task in talk.queue if task.id != id]
+        if talk.paused and not talk.left and not talk.queue:
+            talk.give_up()  # nothing is left
+        talk.keep_state()
+        self.changed(talk)
+
+    def do_continue(self):
+        """Go on with what was left when Lucy was closed."""
+        talk = self.talk
+        if not talk.paused:
+            return
+        left, talk.left, talk.paused = talk.left, None, False
+        if left:
+            talk.queue.insert(0, Waiting(left["text"], still_there(left["files"]), left=left))
+        self.show_left(talk)
+        self.changed(talk)
+        talk.wake()
 
     def do_new(self):
         if self.talk in self.talks.values():
@@ -579,17 +645,10 @@ class BaseWindow(Screen):
 
     def are_busy(self, talks):
         """Whether Lucy is working in one of these chats, so they can't be deleted. Says so too."""
-        if not any(talk.running or talk.queue for talk in talks):
+        if not any(talk.running or talk.queue and not talk.paused for talk in talks):
             return False
         notify("Lucy is working in " + ("one of these chats" if len(talks) > 1 else "this chat") + ". Stop her there first.", tone=ASK)
         return True
-
-    def do_about(self, text):
-        """The user changed their instructions. Every chat follows them from its next task on."""
-        try:
-            kept.write(kept.ABOUT, text.strip()[:kept.LONGEST])
-        except OSError as exc:
-            notify(f"Your instructions couldn't be saved: {exc.strerror}", tone=BAD)
 
     def do_think(self, on):
         self.think = on  # from the next message on
